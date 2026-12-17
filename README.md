@@ -65,4 +65,10 @@ payload/hot_plugin/     装进 AstrBot 的热更新插件
 
 ## 许可证
 
-本仓库自身的代码采用 [PolyForm Noncommercial 1.0.0](LICENSE) 授权：任何非商业目的都可以自由使用、修改和分发，商业使用需要另行取得授权。随附的第三方组件仍按各自的许可证分发，见 THIRD-PARTY.md。
+本仓库自身的代码采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)（署名-非商业性使用-相同方式共享 4.0 国际许可协议，全文见 [LICENSE](LICENSE)）授权：
+
+- 可以自由使用、修改和分发，但只能用于非商业目的；商业使用需要先取得作者授权。
+- 分发或公开这个作品时需要署名，并附上许可证链接。
+- 修改后发布时，修改版必须采用相同的许可证。
+
+`payload/hot_plugin/` 是一个 AstrBot 插件，在 AGPL-3.0 的 AstrBot 进程内运行，所以这一个目录单独采用 AGPL-3.0（全文见 `payload/hot_plugin/LICENSE`）。随附的第三方组件仍按各自的许可证分发，见 THIRD-PARTY.md。

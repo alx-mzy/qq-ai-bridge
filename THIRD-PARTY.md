@@ -1,6 +1,6 @@
 # 随附的第三方组件
 
-本仓库自身的代码采用 PolyForm Noncommercial 1.0.0（见 LICENSE）。下面这些文件来自第三方，按各自的许可证分发，原始版权与许可声明都保留在源文件里。
+本仓库自身的代码采用 CC BY-NC-SA 4.0（见 LICENSE）；`payload/hot_plugin/` 单独采用 AGPL-3.0（见 `payload/hot_plugin/LICENSE`）。下面这些文件来自第三方，按各自的许可证分发，原始版权与许可声明都保留在源文件里。
 
 | 组件 | 位置 | 许可证 | 上游 |
 | --- | --- | --- | --- |

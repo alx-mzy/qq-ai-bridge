@@ -6,3 +6,5 @@ payload/linuxqq*
 # 本地状态
 state/
 *.log
+__pycache__/
+*.pyc

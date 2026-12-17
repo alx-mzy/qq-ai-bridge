@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# 在 AGPL-3.0 的 AstrBot 进程内运行，本插件按 AGPL-3.0 授权，全文见同目录 LICENSE。
 """QQ AI 桥配套插件：改模型时原地切换，不重启、不重建 provider 实例。
 
 为什么不走面板 API：PUT /api/v1/providers/by-id 会调 provider_manager.reload()，
