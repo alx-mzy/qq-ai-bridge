@@ -1,0 +1,8 @@
+name: qq_ai_bridge_hot
+display_name: QQ AI 桥热加载
+short_desc: 模块改模型时原地切换，不重启大脑
+desc: >-
+  QQ AI 桥配套插件。监听模块侧写的请求文件，直接调用 AstrBot provider 实例的
+  set_model() 原地改模型，避免重建实例（实测约 100 秒）或重启大脑。
+version: 1.0.0
+author: Eta

@@ -1,0 +1,6 @@
+id=qq_ai_bridge
+name=QQ AI 桥
+version=0.9.3
+versionCode=38
+author=Local development
+description=一个面板管理 OpenQQ + AstrBot：守护器启停、模型接入、人格写入、环境自检与一键安装（Linux QQ 从腾讯官方服务器下载）、三路日志、AstrBot 面板入口。数据存 /data/adb/qq_ai_bridge，更新不丢。

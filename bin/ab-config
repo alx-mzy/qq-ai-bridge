@@ -1,0 +1,243 @@
+#!/system/bin/sh
+# ab-config — read/write AstrBot provider configuration inside the Linux rootfs.
+# Every jq/curl call runs through chroot, so host paths never reach the guest.
+# Never prints API keys; writes are backed up and replaced atomically.
+set -u
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:/usr/bin:/bin
+export PATH LC_ALL=C
+unset ENV
+
+MODDIR=${0%/*}; MODDIR=${MODDIR%/*}
+DATA=${QQAI_DATA:-/data/adb/qq_ai_bridge}
+CONF=$DATA/qqbridge.conf
+STATE=$DATA/state
+
+
+# 旧版把配置和 state 放在模块目录里；刷入更新会整目录替换，所以数据一律放模块外。
+# 这里做一次性搬运，搬完模块目录里留下的副本下次刷入就随它消失，不影响已有数据。
+migrate_legacy() {
+    [ -d "$DATA" ] || mkdir -p "$DATA" 2>/dev/null
+    if [ -f "$MODDIR/scripts/qqbridge.conf" ] && [ ! -f "$CONF" ]; then
+        cp -p "$MODDIR/scripts/qqbridge.conf" "$CONF" 2>/dev/null && chmod 600 "$CONF" 2>/dev/null
+    fi
+    if [ -d "$MODDIR/state" ] && [ ! -d "$STATE" ]; then
+        cp -a "$MODDIR/state" "$STATE" 2>/dev/null || cp -r "$MODDIR/state" "$STATE" 2>/dev/null
+    fi
+    [ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null
+    chmod 700 "$STATE" 2>/dev/null
+}
+
+rootfs=; abcfg=/opt/astrbot/data/cmd_config.json
+load_conf() {
+    [ -f "$CONF" ] && [ ! -L "$CONF" ] || return 0
+    [ "$(wc -c < "$CONF" 2>/dev/null || echo 99999)" -le 2048 ] || return 0
+    while IFS= read -r line; do
+        case $line in ''|'#'*) continue;; esac
+        k=${line%%=*}; v=${line#*=}
+        case $k in
+            rootfs|entry|astrbot_config)
+                case $v in /*) ;; *) continue;; esac
+                case $v in */../*|*/..) continue;; esac
+                eval "$k=\$v" ;;
+        esac
+    done < "$CONF"
+}
+migrate_legacy
+load_conf
+[ -n "${astrbot_config:-}" ] && abcfg=$astrbot_config
+
+fail() { printf '{"error":"%s"}\n' "$1"; exit "${2:-1}"; }
+ready() {
+    [ -n "$rootfs" ] && [ -d "$rootfs" ] || fail environment_not_configured
+    [ -x "$rootfs/usr/bin/jq" ] || fail jq_missing
+    [ -f "$rootfs$abcfg" ] || fail config_missing
+}
+JQ() { chroot "$rootfs" /usr/bin/jq "$@"; }
+valid_b64() { case $1 in ''|*[!A-Za-z0-9+/=]*) return 1;; esac; [ "${#1}" -le 20000 ]; }
+
+cmd=${1:-}; shift 2>/dev/null || true
+
+case $cmd in
+status)
+    ready
+    JQ -c '
+      {
+        sources:[ (.provider_sources // [])[] | {id, type, api_base,
+                   key_set:(((.key // []) | if type=="array" then (length > 0) else (. != "") end)), timeout:(.timeout // null)} ],
+        providers:[ (.provider // [])[] | {source:.provider_source_id, model, enable:((.enable // true))} ]
+      }' "$abcfg" 2>/dev/null || fail parse_error
+    ;;
+models)
+    ready
+    sid=${1:-}
+    case $sid in ''|*[!A-Za-z0-9_.\-]*) fail arguments 2;; esac
+    base=$(JQ -r --arg id "$sid" '(.provider_sources // [])[] | select(.id==$id) | .api_base' "$abcfg" 2>/dev/null)
+    [ -n "$base" ] || fail source_not_found
+    key=$(JQ -r --arg id "$sid" '(.provider_sources // [])[] | select(.id==$id) | ((.key // "") | if type=="array" then (.[0] // "") else . end)' "$abcfg" 2>/dev/null)
+    case $base in http://*|https://*) ;; *) fail bad_api_base;; esac
+    mf_in=/tmp/.qqab.models.$$
+    mf=$rootfs$mf_in
+    chroot "$rootfs" /usr/bin/curl -s -m 8 -H "Authorization: Bearer $key" "$base/models" > "$mf" 2>/dev/null
+    if ! JQ -e '(.data | type == "array") and (.data | length > 0)' "$mf_in" >/dev/null 2>&1; then
+        chroot "$rootfs" /usr/bin/curl -s -m 8 "$base/models" > "$mf" 2>/dev/null
+    fi
+    if ! JQ -e '(.data | type == "array") and (.data | length > 0)' "$mf_in" >/dev/null 2>&1; then
+        rm -f "$mf"; fail model_list_unreachable
+    fi
+    JQ -c '{models:[(.data // [])[] | {id:(.id // ""),
+        name:(.display_name // .id // ""),
+        context:(.context_length // .context_window // null),
+        reasoning:(.reasoning // false),
+        vendor:(.owned_by // "")}]}' "$mf_in" 2>/dev/null || { rm -f "$mf"; fail model_list_invalid; }
+    rm -f "$mf"
+    ;;
+restart)
+    ready
+    pids=""
+    for d in /proc/[0-9]*; do
+        [ -r "$d/cmdline" ] || continue
+        cl=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)
+        case $cl in
+            *"/opt/astrbot/.venv/bin/astrbot run"*) pids="$pids ${d##*/}" ;;
+        esac
+    done
+    if [ -n "$pids" ]; then
+        for p in $pids; do kill -TERM "$p" 2>/dev/null; done
+        i=0
+        while [ $i -lt 20 ]; do
+            alive=""
+            for p in $pids; do [ -d "/proc/$p" ] && alive="$alive $p"; done
+            [ -z "$alive" ] && break
+            sleep 0.5; i=$((i + 1))
+        done
+        for p in $pids; do [ -d "/proc/$p" ] && kill -KILL "$p" 2>/dev/null; done
+    fi
+    mkdir -p "$rootfs/opt/astrbot/logs" 2>/dev/null
+    chroot "$rootfs" /bin/sh -c 'cd /opt/astrbot && nohup .venv/bin/astrbot run >> logs/module-run.log 2>&1 &' >/dev/null 2>&1
+    sleep 4
+    listening=false
+    if grep -q ':1829 ' /proc/net/tcp 2>/dev/null; then listening=true; fi
+    printf '{"ok":true,"restarted":true,"listening":%s,"note":"adopted_by_module"}\n' "$listening"
+    ;;
+save)
+    ready
+    valid_b64 "${1:-}" || fail arguments 2
+    req_in=/tmp/.qqab.req.$$
+    req_host=$rootfs$req_in
+    printf '%s' "$1" | base64 -d > "$req_host" 2>/dev/null || { rm -f "$req_host"; fail decode; }
+    chmod 600 "$req_host" 2>/dev/null
+    JQ -e . "$req_in" >/dev/null 2>&1 || { rm -f "$req_host"; fail invalid_json 2; }
+    bak_host=$rootfs$abcfg.bak
+    cp -p "$rootfs$abcfg" "$bak_host" 2>/dev/null || { rm -f "$req_host"; fail backup_failed; }
+    out_in=/tmp/.qqab.out.$$
+    out_host=$rootfs$out_in
+    if ! JQ --slurpfile r "$req_in" '
+        ($r[0]) as $n
+        | ($n.id // "") as $id
+        | if $id == "" then error("missing id") else . end
+        | .provider_sources = ((.provider_sources // [])
+            | if any(.id==$id) then
+                map(if .id==$id then
+                      . + (if ($n.api_base != null) then {api_base:$n.api_base} else {} end)
+                        + (if ($n.type != null) then {type:$n.type} else {} end)
+                        + (if (($n.key // "") != "") then {key:[$n.key]} else {} end)
+                        + (if ($n.timeout != null) then {timeout:$n.timeout} else {} end)
+                    else . end)
+              else
+                . + [{id:$id,
+                      type:($n.type // "openai_chat_completion"),
+                      api_base:($n.api_base // ""),
+                      key:(if ($n.key // "") != "" then [$n.key] else [] end),
+                      timeout:($n.timeout // 120),
+                      proxy:"",
+                      custom_headers:{}}]
+              end)
+        # 历史上被写成字符串的 key 统一规整回数组：AstrBot 的 get_keys() 不做类型转换，
+        # 字符串会让 api_keys 变成 str，发请求时 .copy() 抛 AttributeError（All chat models failed）
+        | .provider_sources = ((.provider_sources // [])
+            | map(.key = (if (.key|type) == "array" then .key
+                          elif ((.key|type) == "string" and .key != "") then [.key]
+                          else [] end)))
+        # 一个 source 可能挂多个 provider（例如聊天 + 视觉）。切模型只改第一个匹配的
+        # 主对话 provider，不能 map 全改——否则会把视觉 provider 的 model 一起换掉。
+        | .provider = ((.provider // []) as $ps
+            | if any($ps[]; .provider_source_id==$id) then
+                ($ps | reduce .[] as $p ({hit:false, out:[]};
+                    if .hit or ($p.provider_source_id != $id) then
+                        {hit:.hit, out:(.out + [$p])}
+                    else
+                        {hit:true, out:(.out + [$p
+                            + (if (($n.model // "") != "") then {model:$n.model} else {} end)
+                            + (if ($n.enable != null) then {enable:$n.enable} else {} end)])}
+                    end
+                ) | .out)
+              else
+                $ps + [{id:($id + "_p"), provider_source_id:$id,
+                      model:($n.model // ""), enable:($n.enable // true),
+                      modalities:[], custom_extra_body:{}}]
+              end)
+      ' "$abcfg" > "$out_host" 2>/dev/null; then
+        rm -f "$req_host" "$out_host"; fail patch_failed
+    fi
+    JQ -e . "$out_in" >/dev/null 2>&1 || { rm -f "$req_host" "$out_host"; fail verify_failed; }
+    chmod 600 "$out_host" 2>/dev/null
+    chown 0:0 "$out_host" 2>/dev/null
+    if mv -f "$out_host" "$rootfs$abcfg"; then
+        rm -f "$req_host"
+        printf '{"ok":true,"backup":"yes","restart_required":true}\n'
+    else
+        rm -f "$req_host" "$out_host"; fail replace_failed
+    fi
+    ;;
+restore)
+    ready
+    [ -f "$rootfs$abcfg.bak" ] || fail backup_missing
+    cp -p "$rootfs$abcfg.bak" "$rootfs$abcfg" || fail restore_failed
+    printf '{"ok":true}\n'
+    ;;
+# ---------------- AstrBot 自带面板（dashboard） ----------------
+# 面板开关写在 cmd_config.json 里，AstrBot 只在启动时读一次（无 watcher），
+# 所以改动后必须由调用方重启 AstrBot 才生效。这里只改文件并回读校验。
+# host 一律保持 127.0.0.1：面板在本机登录就够了，不能往外网暴露。
+dash-status)
+    ready
+    JQ -c '{enabled:((.dashboard.enable // false)|if type=="boolean" then . else true end),
+            port:((.dashboard.port // 6185)|tonumber? // 6185),
+            host:((.dashboard.host // "127.0.0.1")|tostring),
+            user:((.dashboard.username // "astrbot")|tostring),
+            password_set:(((.dashboard.password // "") != "") or ((.dashboard.pbkdf2_password // "") != ""))}' \
+        "$abcfg" 2>/dev/null || fail parse_error
+    ;;
+dash-on|dash-off)
+    ready
+    _want=false
+    [ "$cmd" = dash-on ] && _want=true
+    bak_host=$rootfs$abcfg.bak-dash
+    cp -p "$rootfs$abcfg" "$bak_host" 2>/dev/null || fail backup_failed
+    out_in=/tmp/.qqab.dash.$$
+    out_host=$rootfs$out_in
+    if ! JQ --argjson want "$_want" '
+        .dashboard = ((.dashboard // {}) + {enable:$want})
+        | .dashboard.host = (if ((.dashboard.host // "") == "") then "127.0.0.1" else .dashboard.host end)
+        | .dashboard.port = ((.dashboard.port // 6185) | tonumber? // 6185)
+    ' "$abcfg" > "$out_host" 2>/dev/null; then
+        rm -f "$out_host"; fail patch_failed
+    fi
+    JQ -e . "$out_in" >/dev/null 2>&1 || { rm -f "$out_host"; fail verify_failed; }
+    # 除 enable 以外必须原样不变（防止 jq 表达式顺手改掉别的字段）
+    _before=$(JQ -S 'del(.dashboard.enable)' "$abcfg" 2>/dev/null | md5sum | cut -d' ' -f1)
+    _after=$(JQ -S 'del(.dashboard.enable)' "$out_in" 2>/dev/null | md5sum | cut -d' ' -f1)
+    if [ -n "$_before" ] && [ "$_before" != "$_after" ]; then
+        rm -f "$out_host"; fail unexpected_change
+    fi
+    chmod 600 "$out_host" 2>/dev/null
+    chown 0:0 "$out_host" 2>/dev/null
+    if mv -f "$out_host" "$rootfs$abcfg"; then
+        printf '{"ok":true,"enabled":%s,"restart_required":true}\n' "$_want"
+    else
+        rm -f "$out_host"; fail replace_failed
+    fi
+    ;;
+*) fail unsupported 2 ;;
+esac
+exit 0

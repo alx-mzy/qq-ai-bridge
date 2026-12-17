@@ -1,0 +1,647 @@
+#!/system/bin/sh
+# qqbridge — fixed, whitelisted helper for the QQ AI Bridge WebUI.
+# No arbitrary command/path/argument is accepted. Values travel as validated base64.
+set -u
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:/data/adb/magisk:/data/adb/ap/bin:/usr/bin:/bin
+export PATH
+LC_ALL=C
+export LC_ALL
+unset ENV
+
+# 支持相对/绝对路径调用：用 basename 反推模块根目录（直接 ${0%/*} 在 `sh setup.sh` 时会算成 "setup.sh"）
+SELF=$0
+case $SELF in
+    */*) SELF=$(cd "${SELF%/*}" 2>/dev/null && pwd)/${SELF##*/} ;;
+    *)   SELF=$(cd . 2>/dev/null && pwd)/${SELF##*/} ;;
+esac
+MODDIR=${SELF%/*}
+MODDIR=${MODDIR%/*}
+DATA=${QQAI_DATA:-/data/adb/qq_ai_bridge}
+CONF=$DATA/qqbridge.conf
+STATE=$DATA/state
+PDIR=$STATE/personas
+
+# 旧版把配置和 state 放在模块目录里；刷入更新会整目录替换，所以数据一律放模块外。
+# 这里做一次性搬运，搬完模块目录里留下的副本下次刷入就随它消失，不影响已有数据。
+migrate_legacy() {
+    [ -d "$DATA" ] || mkdir -p "$DATA" 2>/dev/null
+    if [ -f "$MODDIR/scripts/qqbridge.conf" ] && [ ! -f "$CONF" ]; then
+        cp -p "$MODDIR/scripts/qqbridge.conf" "$CONF" 2>/dev/null && chmod 600 "$CONF" 2>/dev/null
+    fi
+    if [ -d "$MODDIR/state" ] && [ ! -d "$STATE" ]; then
+        cp -a "$MODDIR/state" "$STATE" 2>/dev/null || cp -r "$MODDIR/state" "$STATE" 2>/dev/null
+    fi
+    [ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null
+    chmod 700 "$STATE" 2>/dev/null
+}
+
+# 用 [[:cntrl:]] 而不是 tr 的 \000-\037 区间：toybox 的 tr 会把这种区间解析错，
+# 连普通的 '-' 都会被删掉（实测 /system/bin/sh 下 arm64-v8a 变成 arm64v8a）。
+json_escape() { printf '%s' "$1" | sed -e 's/[[:cntrl:]]//g' -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+load_conf() {
+    rootfs= entry=
+    [ -f "$CONF" ] && [ ! -L "$CONF" ] || return 0
+    size=$(wc -c < "$CONF" 2>/dev/null) || return 0
+    [ "${size:-0}" -le 2048 ] || return 0
+    while IFS= read -r line; do
+        case $line in ''|'#'*) continue;; esac
+        key=${line%%=*}; value=${line#*=}
+        case $key in
+            rootfs|entry|workspace)
+                case $value in /*) ;; *) continue;; esac
+                case $value in */../*|*/..) continue;; esac
+                eval "$key=\$value" ;;
+        esac
+    done < "$CONF"
+}
+
+have_root() { [ "$(id -u 2>/dev/null)" = 0 ]; }
+
+has_pkg() {
+    _p=$(pm list packages "$1" 2>/dev/null | head -n 1)
+    [ "$_p" = "package:$1" ]
+}
+
+proc_state() {
+    _pids=$(pidof "$1" 2>/dev/null)
+    [ -n "$_pids" ] && printf 'running' || printf 'stopped'
+}
+
+# AstrBot 进程只按固定启动模板认，避免把本脚本自己的命令行也算进去
+astrbot_pids() {
+    for _d in /proc/[0-9]*; do
+        [ -r "$_d/cmdline" ] || continue
+        _cl=$(tr '\0' ' ' < "$_d/cmdline" 2>/dev/null)
+        case $_cl in
+            *".venv/bin/astrbot run"*) [ "${_d##*/}" = "$$" ] || printf '%s ' "${_d##*/}" ;;
+        esac
+    done
+}
+
+port_hex() { printf '%04X' "$1" 2>/dev/null; }
+
+port_listening() { # port_listening <port>
+    _h=$(port_hex "$1")
+    [ -n "$_h" ] || return 1
+    grep -q ":$_h " /proc/net/tcp 2>/dev/null && return 0
+    grep -q ":$_h " /proc/net/tcp6 2>/dev/null
+}
+
+state_ready() {
+    [ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null || return 1
+    chmod 700 "$STATE" 2>/dev/null
+    [ -d "$STATE" ] && [ ! -L "$STATE" ]
+}
+
+valid_b64() {
+    case $1 in ''|*[!A-Za-z0-9+/=]*) return 1 ;; esac
+    [ "${#1}" -le "$2" ]
+}
+
+valid_id() {
+    case $1 in p_*) ;; *) return 1 ;; esac
+    case $1 in *[!a-z0-9_]*) return 1 ;; esac
+    [ "${#1}" -ge 4 ] && [ "${#1}" -le 24 ]
+}
+
+# decode_b64 B64 CAP OUT — atomic 0600 write, size capped
+decode_b64() {
+    printf '%s' "$1" | base64 -d > "$3" 2>/dev/null || { rm -f "$3"; return 1; }
+    [ "$(wc -c < "$3" 2>/dev/null || echo 999999)" -le "$2" ] || { rm -f "$3"; return 1; }
+    chmod 600 "$3" 2>/dev/null
+}
+
+read_field() { # dir file
+    if [ -f "$1/$2" ] && [ ! -L "$1/$2" ]; then head -c 9000 "$1/$2"; fi
+}
+
+persona_count() {
+    n=0
+    [ -d "$PDIR" ] || { printf 0; return; }
+    for d in "$PDIR"/p_*; do [ -d "$d" ] && n=$((n + 1)); done
+    printf '%s' "$n"
+}
+
+migrate_legacy
+load_conf
+
+case "${1:-}" in
+    '') ;;
+    desktop)
+        has_pkg com.gaurav.avnc || { printf '{"error":"avnc_missing"}\n'; exit 1; }
+        am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.gaurav.avnc >/dev/null 2>&1 || {
+            printf '{"error":"launch_failed"}\n'; exit 1; }
+        printf '{"ok":true}\n'; exit 0 ;;
+
+    # ---------------- AI key ----------------
+    key-status)
+        ks=false; [ -s "$STATE/ai.key" ] && [ ! -L "$STATE/ai.key" ] && ks=true
+        printf '{"key_set":%s,"personas":%s}\n' "$ks" "$(persona_count)"
+        exit 0 ;;
+    key-set-b64)
+        [ $# -eq 2 ] || { printf '{"error":"arguments"}\n'; exit 2; }
+        valid_b64 "$2" 684 && state_ready || { printf '{"error":"rejected"}\n'; exit 1; }
+        t=$STATE/.w.$$
+        decode_b64 "$2" 512 "$t" || { printf '{"error":"rejected"}\n'; exit 1; }
+        mv -f "$t" "$STATE/ai.key" || { rm -f "$t"; printf '{"error":"write"}\n'; exit 1; }
+        printf '{"ok":true,"applied":false}\n'; exit 0 ;;
+    key-clear)
+        rm -f "$STATE/ai.key" 2>/dev/null
+        printf '{"ok":true}\n'; exit 0 ;;
+
+    # ---------------- persona library ----------------
+    personas-list)
+        active=
+        [ -f "$STATE/active" ] && active=$(head -c 32 "$STATE/active" 2>/dev/null | tr -d '\n')
+        printf '{"personas":['
+        first=1
+        if [ -d "$PDIR" ]; then
+            for d in "$PDIR"/p_*; do
+                [ -d "$d" ] || continue
+                id=${d##*/}
+                valid_id "$id" || continue
+                name=$(json_escape "$(read_field "$d" name)")
+                tags=$(json_escape "$(read_field "$d" tags)")
+                fav=false; [ -f "$d/fav" ] && fav=true
+                chars=0; [ -f "$d/prompt" ] && chars=$(wc -c < "$d/prompt" 2>/dev/null || echo 0)
+                [ "$first" = 1 ] || printf ','
+                first=0
+                printf '{"id":"%s","name":"%s","tags":"%s","favorite":%s,"chars":%s}' \
+                    "$id" "${name:-未命名}" "$tags" "$fav" "$((chars + 0))"
+            done
+        fi
+        printf '],"active":"%s"}\n' "$(json_escape "$active")"
+        exit 0 ;;
+    persona-prompt)
+        valid_id "${2:-}" || { printf '{"error":"id"}\n'; exit 2; }
+        [ -d "$PDIR/$2" ] || { printf '{"error":"missing"}\n'; exit 1; }
+        read_field "$PDIR/$2" prompt
+        exit 0 ;;
+    persona-save)
+        [ $# -eq 5 ] || { printf '{"error":"arguments"}\n'; exit 2; }
+        id=$2
+        valid_id "$id" || { printf '{"error":"id"}\n'; exit 2; }
+        state_ready || { printf '{"error":"state"}\n'; exit 1; }
+        [ -d "$PDIR" ] || { mkdir -p "$PDIR" && chmod 700 "$PDIR"; }
+        [ "$(persona_count)" -lt 30 ] || [ -d "$PDIR/$id" ] || { printf '{"error":"limit"}\n'; exit 1; }
+        d=$PDIR/$id
+        [ -d "$d" ] || { mkdir -p "$d" && chmod 700 "$d"; }
+        t=$d/.w.$$
+        valid_b64 "$3" 512 && decode_b64 "$3" 64 "$t" && mv -f "$t" "$d/name" || { rm -f "$t"; printf '{"error":"name"}\n'; exit 1; }
+        valid_b64 "$4" 1024 && decode_b64 "$4" 128 "$t" && mv -f "$t" "$d/tags" || { rm -f "$t"; printf '{"error":"tags"}\n'; exit 1; }
+        valid_b64 "$5" 10944 && decode_b64 "$5" 8192 "$t" || { rm -f "$t"; printf '{"error":"prompt"}\n'; exit 1; }
+        tr -d '\000\r' < "$t" > "$t.n" && mv -f "$t.n" "$d/prompt" || { rm -f "$t" "$t.n"; printf '{"error":"prompt"}\n'; exit 1; }
+        chmod 600 "$d/prompt" 2>/dev/null
+        printf '{"ok":true,"applied":false}\n'; exit 0 ;;
+    persona-delete)
+        valid_id "${2:-}" || { printf '{"error":"id"}\n'; exit 2; }
+        rm -rf "$PDIR/$2" 2>/dev/null
+        [ -f "$STATE/active" ] && [ "$(head -c 32 "$STATE/active" 2>/dev/null)" = "$2" ] && rm -f "$STATE/active"
+        printf '{"ok":true}\n'; exit 0 ;;
+    persona-fav)
+        valid_id "${2:-}" || { printf '{"error":"id"}\n'; exit 2; }
+        [ -d "$PDIR/$2" ] || { printf '{"error":"missing"}\n'; exit 1; }
+        if [ "${3:-0}" = 1 ]; then : > "$PDIR/$2/fav"; chmod 600 "$PDIR/$2/fav"; else rm -f "$PDIR/$2/fav"; fi
+        printf '{"ok":true}\n'; exit 0 ;;
+    persona-activate)
+        valid_id "${2:-}" || { printf '{"error":"id"}\n'; exit 2; }
+        [ -d "$PDIR/$2" ] || { printf '{"error":"missing"}\n'; exit 1; }
+        state_ready || exit 1
+        printf '%s' "$2" > "$STATE/active" && chmod 600 "$STATE/active"
+        printf '{"ok":true,"applied":false}\n'; exit 0 ;;
+
+
+    # ---------------- 栈状态与控制（OpenQQ / AstrBot / Xvfb） ----------------
+    # 只输出状态与固定动作；不做任意命令、不读任意文件。
+    stack-status)
+        exec /system/bin/sh "$MODDIR/scripts/stack.sh" status ;;
+
+    # 启停要几十秒，ksu.exec 会超时，所以派生后台执行并立刻返回 accepted
+    stack-up|stack-down|stack-restart)
+        state_ready || { printf '{"error":"state"}\n'; exit 1; }
+        _act=${1#stack-}
+        _lt=/dev/null; [ -f "$STATE/log-off" ] || _lt=$STATE/logs/ui-stack.log
+        ( setsid /system/bin/sh "$MODDIR/scripts/stack.sh" "$_act" >> "$_lt" 2>&1 & ) >/dev/null 2>&1
+        printf '{"ok":true,"accepted":true,"action":"%s"}\n' "$_act"; exit 0 ;;
+
+    # OpenQQ 自己的运行状态（账号、阶段、反向 WS），从它的 status.json 取
+    openqq-status)
+        [ -n "${rootfs:-}" ] && [ -x "$rootfs/usr/bin/jq" ] || { printf '{"error":"environment_not_configured"}\n'; exit 1; }
+        _f=/workspace/openqq/.runtime/status.json
+        [ -f "$rootfs$_f" ] || { printf '{"error":"status_missing"}\n'; exit 1; }
+        chroot "$rootfs" /usr/bin/jq -c '
+            {phase:(.phase // "unknown"), self_id:((.self_id // "")|tostring),
+             version:(.version // ""),
+             ws_clients:(.network.ws.clients // 0),
+             reverse:((.network.reverseWs // []) | map(.state)),
+             webui:(.network.webui // null)}
+        ' "$_f" 2>/dev/null || printf '{"error":"parse"}\n'
+        exit 0 ;;
+
+    # 固定白名单的日志尾巴：stack / astrbot / openqq
+    log-tail)
+        state_ready || exit 1
+        case ${2:-} in
+            stack)   _lg=$STATE/logs/stack.log ;;
+            astrbot) _lg=$rootfs/opt/astrbot/logs/stack-run.log ;;
+            openqq)  _lg=$rootfs/tmp/openqq.out ;;
+            *) printf '{"error":"arguments"}\n'; exit 2 ;;
+        esac
+        [ -n "$_lg" ] && [ -f "$_lg" ] || { printf '{"error":"missing"}\n'; exit 1; }
+        tail -n 40 "$_lg" 2>/dev/null | tr -d '\000'
+        exit 0 ;;
+
+    # ---------------- AstrBot 接入配置（委托 ab-config，全部 chroot + jq） ----------------
+    provider-status)
+        exec /system/bin/sh "$MODDIR/bin/ab-config" status ;;
+    provider-models)
+        _id=${2:-}
+        case $_id in ''|*[!A-Za-z0-9_.-]*) printf '{"error":"id"}\n'; exit 2;; esac
+        [ "${#_id}" -le 64 ] || { printf '{"error":"id"}\n'; exit 2; }
+        exec /system/bin/sh "$MODDIR/bin/ab-config" models "$_id" ;;
+    provider-save)
+        [ $# -eq 2 ] || { printf '{"error":"arguments"}\n'; exit 2; }
+        _b=$(printf '%s' "$2" | tr -d ' \t\r\n')
+        valid_b64 "$_b" 20000 || { printf '{"error":"rejected"}\n'; exit 2; }
+        exec /system/bin/sh "$MODDIR/bin/ab-config" save "$_b" ;;
+
+    # 改模型热加载：写盘 + 通过面板 API 原地重建实例，不重启 AstrBot。
+    # 面板没开或接口不通时，配置已写盘，返回 hot:false 让界面露出「重启生效」。
+    provider-hot)
+        [ $# -eq 2 ] || { printf '{"error":"arguments"}\n'; exit 2; }
+        _b=$(printf '%s' "$2" | tr -d ' \t\r\n')
+        valid_b64 "$_b" 20000 || { printf '{"error":"rejected"}\n'; exit 2; }
+        _r=$("$MODDIR/bin/ab-provider-hot" apply "$_b" 2>/dev/null)
+        case $(printf '%s' "$_r" | tr -d ' ') in
+            *'"ok":true'*) printf '%s\n' "$_r"; exit 0 ;;
+            *'"error"'*)   printf '%s\n' "$_r"; exit 1 ;;
+        esac
+        printf '{"error":"provider_hot_failed"}\n'; exit 1 ;;
+
+
+    # ---------------- AstrBot 人格（SQLite personas 表） ----------------
+    astrbot-persona)
+        exec /system/bin/sh "$MODDIR/bin/ab-persona" show ;;
+    astrbot-persona-apply)
+        [ $# -eq 2 ] || { printf '{"error":"arguments"}\n'; exit 2; }
+        _b=$(printf '%s' "$2" | tr -d ' \t\r\n')
+        valid_b64 "$_b" 22000 || { printf '{"error":"rejected"}\n'; exit 2; }
+        exec /system/bin/sh "$MODDIR/bin/ab-persona" apply "$_b" ;;
+    astrbot-persona-restore)
+        exec /system/bin/sh "$MODDIR/bin/ab-persona" restore ;;
+
+    # 热加载人格：走 AstrBot 面板接口原地刷新，不需要重启大脑。
+    # 面板没开（6185 不通）或版本不支持时自动退回写库 + 标记需要重启。
+    persona-hot)
+        [ $# -eq 2 ] || { printf '{"error":"arguments"}\n'; exit 2; }
+        _b=$(printf '%s' "$2" | tr -d ' \t\r\n')
+        valid_b64 "$_b" 22000 || { printf '{"error":"rejected"}\n'; exit 2; }
+        _r=$("$MODDIR/bin/ab-persona-hot" apply "$_b" 2>/dev/null)
+        case $(printf '%s' "$_r" | tr -d ' ') in
+            *'"ok":true'*) printf '%s\n' "$_r"; exit 0 ;;
+        esac
+        _o=$("$MODDIR/bin/ab-persona" apply "$_b" 2>/dev/null)
+        case $(printf '%s' "$_o" | tr -d ' ') in
+            *'"ok":true'*) printf '{"ok":true,"hot":false,"restart_required":true,"fallback":"db"}\n'; exit 0 ;;
+            *) printf '{"error":"persona_apply_failed"}\n'; exit 1 ;;
+        esac ;;
+
+    # 只重启大脑：杀掉 AstrBot，交给守护器拉起（不影响 QQ 会话）
+    astrbot-restart)
+        _sp=$(/system/bin/sh "$MODDIR/scripts/stack.sh" status 2>/dev/null)
+        case $_sp in *'"supervisor":true'*) ;; *) printf '{"error":"supervisor_down"}\n'; exit 1 ;; esac
+        _p=$(/system/bin/sh "$MODDIR/scripts/stack.sh" status 2>/dev/null | sed 's/.*"astrbot":"\([^"]*\)".*/\1/')
+        case $_p in ''|*[!0-9\ ]*) printf '{"error":"astrbot_not_running"}\n'; exit 1 ;; esac
+        for _x in $_p; do [ -d "/proc/$_x" ] && kill -TERM "$_x" 2>/dev/null; done
+        printf '{"ok":true,"accepted":true,"note":"守护器会在 30 秒内重新拉起"}\n'; exit 0 ;;
+
+
+    # ---------------- 界面偏好（模块私有 state/ui.json） ----------------
+    prefs)
+        _v=false
+        [ -f "$STATE/ui.json" ] && grep -q '"autoApply":true' "$STATE/ui.json" 2>/dev/null && _v=true
+        printf '{"autoApply":%s}\n' "$_v"; exit 0 ;;
+    pref-autoapply)
+        state_ready || { printf '{"error":"state"}\n'; exit 1; }
+        case ${2:-} in
+            1|true)  _v=true ;;
+            0|false) _v=false ;;
+            *) printf '{"error":"arguments"}\n'; exit 2 ;;
+        esac
+        _t=$STATE/.ui.$$
+        printf '{"autoApply":%s}\n' "$_v" > "$_t" 2>/dev/null || { rm -f "$_t"; printf '{"error":"write"}\n'; exit 1; }
+        chmod 600 "$_t" 2>/dev/null
+        mv -f "$_t" "$STATE/ui.json" 2>/dev/null || { rm -f "$_t"; printf '{"error":"write"}\n'; exit 1; }
+        printf '{"ok":true,"autoApply":%s}\n' "$_v"; exit 0 ;;
+
+
+    # ---------------- 桌面：面板内直连 / 浏览器全屏 ----------------
+    vnc-open)
+        # 自带 noVNC：不再需要任何外部 App。起 x11vnc + websockify（页面与 WS 同源）
+        # 只把服务备好并返回地址：面板用 iframe 内嵌，返回键留在面板里，
+        # 不再 am start 跳到浏览器（那样按返回会先回管理器、再按就退出）。
+        state_ready && : > "$STATE/vnc-on" 2>/dev/null
+        /system/bin/sh "$MODDIR/scripts/stack.sh" vnc >/dev/null 2>&1
+        /system/bin/sh "$MODDIR/scripts/stack.sh" fit >/dev/null 2>&1
+        if grep -q ':17C0 ' /proc/net/tcp 2>/dev/null; then
+            printf '{"ok":true,"url":"http://127.0.0.1:6080/"}\n'
+        else
+            printf '{"error":"websockify_unavailable"}\n'; exit 1
+        fi
+        exit 0 ;;
+    vnc-browser)
+        # 保留"全屏 + 双指缩放"的浏览器入口：显式交 URI 给系统浏览器
+        state_ready && : > "$STATE/vnc-on" 2>/dev/null
+        /system/bin/sh "$MODDIR/scripts/stack.sh" vnc >/dev/null 2>&1
+        /system/bin/sh "$MODDIR/scripts/stack.sh" fit >/dev/null 2>&1
+        if grep -q ':17C0 ' /proc/net/tcp 2>/dev/null; then
+            am start -a android.intent.action.VIEW -d "http://127.0.0.1:6080/" >/dev/null 2>&1
+            printf '{"ok":true,"url":"http://127.0.0.1:6080/"}\n'
+        else
+            printf '{"error":"websockify_unavailable"}\n'; exit 1
+        fi
+        exit 0 ;;
+    # ---------------- 桌面：横屏 / 往里打字 ----------------
+    desk-clip)
+        # 让远端桌面和面板画布同比例：几何没变就不折腾 x11vnc，只把窗口摆正
+        state_ready || { printf '{"error":"state"}\n'; exit 1; }
+        _v=${2:-}
+        case $_v in
+            [0-9]*x[0-9]*|off) ;;
+            *) printf '{"error":"arguments"}\n'; exit 2 ;;
+        esac
+        _cur=$(cat "$STATE/desk-geom" 2>/dev/null | tr -dc '0-9x')
+        if [ "$_v" = "$_cur" ] || { [ "$_v" = off ] && [ -z "$_cur" ]; }; then
+            /system/bin/sh "$MODDIR/scripts/stack.sh" fit >/dev/null 2>&1
+            printf '{"ok":true,"changed":false,"geom":"%s"}\n' "${_cur:-full}"
+            exit 0
+        fi
+        _o=$(/system/bin/sh "$MODDIR/scripts/stack.sh" clip "$_v" 2>/dev/null | tail -1)
+        case $_o in
+            \{*) printf '{"ok":true,"changed":true,"geom":"%s"}\n' "$_v" ;;
+            *) printf '{"error":"clip_failed"}\n'; exit 1 ;;
+        esac
+        exit 0 ;;
+    desk-rotate)
+        # 手机现在是竖屏锁定（accelerometer_rotation=0）。这里只动这两项系统设置，
+        # 并留下标记：桌面层关掉时由 desk-restore 还原成竖屏。
+        state_ready || { printf '{"error":"state"}\n'; exit 1; }
+        case ${2:-} in
+            land) _ar=0; _ur=1 ;;
+            port) _ar=0; _ur=0 ;;
+            auto) _ar=1; _ur=0 ;;
+            *) printf '{"error":"arguments"}\n'; exit 2 ;;
+        esac
+        settings put system accelerometer_rotation "$_ar" 2>/dev/null
+        settings put system user_rotation "$_ur" 2>/dev/null
+        if [ "${2:-}" = port ] || [ "${2:-}" = auto ]; then
+            rm -f "$STATE/desk-rotated" 2>/dev/null
+        else
+            : > "$STATE/desk-rotated" 2>/dev/null
+        fi
+        # 读回确认，不靠假设
+        _cur=$(settings get system user_rotation 2>/dev/null | tr -dc '0-9')
+        _acc=$(settings get system accelerometer_rotation 2>/dev/null | tr -dc '0-9')
+        printf '{"ok":true,"user_rotation":%s,"accelerometer_rotation":%s}\n' \
+            "${_cur:-0}" "${_acc:-0}"
+        exit 0 ;;
+    desk-restore)
+        # 只还原自己改过的：标记不在就什么都不碰（用户自己锁的横屏不该被我们扳回来）
+        _r=false
+        if [ -f "$STATE/desk-rotated" ]; then
+            settings put system accelerometer_rotation 0 2>/dev/null
+            settings put system user_rotation 0 2>/dev/null
+            rm -f "$STATE/desk-rotated" 2>/dev/null
+            _r=true
+        fi
+        printf '{"ok":true,"restored":%s}\n' "$_r"
+        exit 0 ;;
+    desk-type)
+        _b=${2:-}
+        [ -n "$_b" ] || { printf '{"error":"arguments"}\n'; exit 2; }
+        _o=$(/system/bin/sh "$MODDIR/scripts/stack.sh" type "$_b" 2>/dev/null | tail -1)
+        case $_o in \{*) printf '%s\n' "$_o" ;; *) printf '{"error":"type_failed"}\n' ;; esac
+        exit 0 ;;
+    desk-key)
+        _o=$(/system/bin/sh "$MODDIR/scripts/stack.sh" key "${2:-}" 2>/dev/null | tail -1)
+        case $_o in \{*) printf '%s\n' "$_o" ;; *) printf '{"error":"key_failed"}\n' ;; esac
+        exit 0 ;;
+
+    vnc-close)
+        rm -f "$STATE/vnc-on" 2>/dev/null
+        if [ -f "$STATE/desk-rotated" ]; then
+            settings put system accelerometer_rotation 0 2>/dev/null
+            settings put system user_rotation 0 2>/dev/null
+            rm -f "$STATE/desk-rotated" 2>/dev/null
+        fi
+        /system/bin/sh "$MODDIR/scripts/stack.sh" vnc-off >/dev/null 2>&1
+        printf '{"ok":true,"persistent":false}\n'; exit 0 ;;
+    # 桌面常驻开关：决定守护器是否一直维持 x11vnc
+    vnc-persist)
+        state_ready || { printf '{"error":"state"}\n'; exit 1; }
+        case ${2:-} in
+            1|true)  : > "$STATE/vnc-on" 2>/dev/null
+                     _v=true; _on=1 ;;
+            0|false) rm -f "$STATE/vnc-on" 2>/dev/null
+                     _v=false; _on=0 ;;
+            *) printf '{"error":"arguments"}\n'; exit 2 ;;
+        esac
+        if [ "$_on" = 1 ]; then /system/bin/sh "$MODDIR/scripts/stack.sh" vnc >/dev/null 2>&1
+        else /system/bin/sh "$MODDIR/scripts/stack.sh" vnc-off >/dev/null 2>&1; fi
+        printf '{"ok":true,"persistent":%s}\n' "$_v"; exit 0 ;;
+    vnc-status)
+        _l=false
+        grep -q ':170C ' /proc/net/tcp 2>/dev/null && _l=true
+        grep -q ':170C ' /proc/net/tcp6 2>/dev/null && _l=true
+        _p=false; [ -f "$STATE/vnc-on" ] && _p=true
+        _w=false; grep -q ':17C0 ' /proc/net/tcp 2>/dev/null && _w=true
+        printf '{"listening":%s,"persistent":%s,"web":%s,"url":"http://127.0.0.1:6080/"}\n' "$_l" "$_p" "$_w"
+        exit 0 ;;
+
+    # ---------------- 日志管理 ----------------
+    logs-clean)
+        _o=$(/system/bin/sh "$MODDIR/scripts/stack.sh" logs-clean 2>/dev/null | tail -1)
+        case $_o in \{*) printf '%s\n' "$_o" ;; *) printf '{"ok":true}\n' ;; esac
+        exit 0 ;;
+    log-mode)
+        state_ready || { printf '{"error":"state"}\n'; exit 1; }
+        case ${2:-} in
+            1|on|true)  rm -f "$STATE/log-off" 2>/dev/null; _v=true ;;
+            0|off|false) : > "$STATE/log-off" 2>/dev/null; _v=false ;;
+            *) printf '{"error":"arguments"}\n'; exit 2 ;;
+        esac
+        printf '{"ok":true,"logging":%s}\n' "$_v"; exit 0 ;;
+    log-status)
+        _v=true; [ -f "$STATE/log-off" ] && _v=false
+        _b=$(/system/bin/sh "$MODDIR/scripts/stack.sh" logs-size 2>/dev/null | sed 's/[^0-9]//g')
+        [ -n "$_b" ] || _b=0
+        printf '{"logging":%s,"bytes":%s}\n' "$_v" "$_b"; exit 0 ;;
+
+    # ---------------- 模块信息（版本以 module.prop 为准，界面不写死） ----------------
+    module-info)
+        _ver=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | tr -dc 'A-Za-z0-9._-')
+        _code=$(sed -n 's/^versionCode=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | tr -dc '0-9')
+        _name=$(sed -n 's/^name=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | cut -c1-64)
+        printf '{"id":"qq_ai_bridge","version":"%s","version_code":%s,"name":"%s"}\n' \
+            "${_ver:-unknown}" "${_code:-0}" "$(json_escape "${_name:-QQ AI}")"
+        exit 0 ;;
+
+    # ---------------- AstrBot 自带面板：一键进入 ----------------
+    # 界面最多等 20 秒（bridgeCall 有超时），而重启大脑要 30 秒左右，
+    # 所以这里只做"确保开着"，立刻返回；界面再轮询 astrbot-dash-status 等端口。
+    astrbot-dashboard)
+        _d=$("$MODDIR/bin/ab-config" dash-status 2>/dev/null)
+        case $_d in \{*) ;; *) printf '{"error":"astrbot_config_unavailable"}\n'; exit 1 ;; esac
+        # busybox 的 sed 不支持 BRE 的 \| （GNU 扩展），用 grep 判真假更稳
+        _en=false
+        printf '%s' "$_d" | grep -q '"enabled":true' && _en=true
+        _port=$(printf '%s' "$_d" | sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p')
+        case $_port in ''|*[!0-9]*) _port=6185 ;; esac
+        _started=false
+        if [ "$_en" != true ]; then
+            _o=$("$MODDIR/bin/ab-config" dash-on 2>/dev/null)
+            case $_o in *'"ok":true'*) ;; *) printf '{"error":"dashboard_enable_failed"}\n'; exit 1 ;; esac
+            _sp=$("$MODDIR/scripts/stack.sh" status 2>/dev/null)
+            case $_sp in *'"supervisor":true'*) ;; *) printf '{"error":"supervisor_down"}\n'; exit 1 ;; esac
+            _ap=$(printf '%s' "$_sp" | sed 's/.*"astrbot":"\([^"]*\)".*/\1/')
+            for _x in $_ap; do [ -d "/proc/$_x" ] && kill -TERM "$_x" 2>/dev/null; done
+            _started=true
+        fi
+        _i=0
+        while [ "$_i" -lt 6 ]; do
+            port_listening "$_port" && break
+            sleep 1; _i=$((_i + 1))
+        done
+        if port_listening "$_port"; then
+            printf '{"ok":true,"url":"http://127.0.0.1:%s/","port":%s,"enabled":true,"listening":true,"restarted":%s}\n' \
+                "$_port" "$_port" "$_started"
+            exit 0
+        fi
+        printf '{"ok":true,"starting":true,"url":"http://127.0.0.1:%s/","port":%s,"enabled":true,"listening":false,"restarted":%s}\n' \
+            "$_port" "$_port" "$_started"
+        exit 0 ;;
+    astrbot-dash-status)
+        _d=$("$MODDIR/bin/ab-config" dash-status 2>/dev/null)
+        case $_d in \{*) ;; *) printf '{"enabled":false,"listening":false,"port":6185}\n'; exit 0 ;; esac
+        # busybox 的 sed 不支持 BRE 的 \| （GNU 扩展），用 grep 判真假更稳
+        _en=false
+        printf '%s' "$_d" | grep -q '"enabled":true' && _en=true
+        _port=$(printf '%s' "$_d" | sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p')
+        case $_port in ''|*[!0-9]*) _port=6185 ;; esac
+        _l=false; port_listening "$_port" && _l=true
+        printf '{"enabled":%s,"listening":%s,"port":%s,"url":"http://127.0.0.1:%s/"}\n' \
+            "${_en:-false}" "$_l" "$_port" "$_port"
+        exit 0 ;;
+    astrbot-dashboard-browser)
+        # 端口已经在听才交给系统浏览器：否则用户只会看到"拒绝连接"
+        _d=$("$MODDIR/bin/ab-config" dash-status 2>/dev/null)
+        _port=$(printf '%s' "$_d" | sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p')
+        case $_port in ''|*[!0-9]*) _port=6185 ;; esac
+        if port_listening "$_port"; then
+            _u="http://127.0.0.1:$_port/"
+            am start -a android.intent.action.VIEW -d "$_u" >/dev/null 2>&1
+            printf '{"ok":true,"url":"%s"}\n' "$_u"; exit 0
+        fi
+        printf '{"error":"dashboard_not_listening"}\n'; exit 1 ;;
+    astrbot-dashboard-off)
+        _o=$("$MODDIR/bin/ab-config" dash-off 2>/dev/null)
+        case $_o in *'"ok":true'*) ;; *) printf '{"error":"dashboard_disable_failed"}\n'; exit 1 ;; esac
+        _sp=$("$MODDIR/scripts/stack.sh" status 2>/dev/null)
+        _ap=$(printf '%s' "$_sp" | sed 's/.*"astrbot":"\([^"]*\)".*/\1/')
+        for _x in $_ap; do [ -d "/proc/$_x" ] && kill -TERM "$_x" 2>/dev/null; done
+        printf '{"ok":true,"enabled":false,"note":"端口会在 AstrBot 重启后关闭"}\n'
+        exit 0 ;;
+
+    # ---------------- 环境自检与安装向导（委托 ab-env / setup.sh） ----------------
+    env-check)
+        exec /system/bin/sh "$MODDIR/bin/ab-env" check ;;
+    env-ready)
+        _r=$("$MODDIR/bin/ab-env" ready 2>/dev/null)
+        case $_r in
+            *'"ready":true'*) printf '%s\n' "$_r"; exit 0 ;;
+            *) printf '%s\n' "$_r"; exit 1 ;;
+        esac ;;
+    setup-run)
+        state_ready || { printf '{"error":"state"}\n'; exit 1; }
+        case ${2:-} in
+            rootfs|deps|qq|astrbot|openqq|link|all) _step=$2 ;;
+            *) printf '{"error":"arguments"}\n'; exit 2 ;;
+        esac
+        # 安装日志始终写：这是用户显式发起的操作，事后要靠它定位（不受"关闭日志"影响）
+        _lt=$STATE/logs/setup.log
+        ( setsid /system/bin/sh "$MODDIR/scripts/setup.sh" "$_step" >> "$_lt" 2>&1 & ) >/dev/null 2>&1
+        printf '{"ok":true,"accepted":true,"step":"%s"}\n' "$_step"; exit 0 ;;
+    setup-status)
+        printf '{"state":'
+        if [ -f "$STATE/setup.state" ] && [ ! -L "$STATE/setup.state" ]; then
+            _st=$(head -c 400 "$STATE/setup.state" 2>/dev/null | tr '\n' ' ')
+            _step=$(printf '%s' "$_st" | sed -n 's/.*step=\([a-z]*\).*/\1/p')
+            _status=$(printf '%s' "$_st" | sed -n 's/.*status=\([a-z]*\).*/\1/p')
+            _ts=$(printf '%s' "$_st" | sed -n 's/.*ts=\([0-9]*\).*/\1/p')
+            printf '{"step":"%s","status":"%s","ts":%s}' "${_step:-}" "${_status:-unknown}" "${_ts:-0}"
+        else
+            printf 'null'
+        fi
+        printf ',"installing":'
+        # lock 只是"那次安装还没结束"的标记；进程被杀掉时它会残留，
+        # 所以同时看有没有 setup.sh 真的在跑，没在跑就把残留 clear 掉，
+        # 否则界面会永远显示"正在安装"、按钮一直禁用。
+        _run=false
+        for _d in /proc/[0-9]*; do
+            [ -r "$_d/cmdline" ] || continue
+            case $(tr '\0' ' ' < "$_d/cmdline" 2>/dev/null) in
+                *scripts/setup.sh*|*setup.sh\ *) _run=true; break ;;
+            esac
+        done
+        if [ "$_run" = false ]; then rm -f "$STATE/setup.lock" 2>/dev/null; fi
+        if [ -f "$STATE/setup.lock" ]; then printf 'true'; else printf 'false'; fi
+        printf ',"log":"%s"}\n' "$STATE/logs/setup.log"
+        exit 0 ;;
+    setup-log)
+        _lg=$STATE/logs/setup.log
+        [ -f "$_lg" ] || { printf '{"error":"missing"}\n'; exit 1; }
+        tail -n 24 "$_lg" 2>/dev/null | tr -d '\000'
+        exit 0 ;;
+
+    *) printf '{"error":"unsupported"}\n'; exit 2 ;;
+esac
+
+linux_state=missing
+[ -n "${rootfs:-}" ] && [ -d "$rootfs" ] && linux_state=present
+
+xvfb=$(proc_state Xvfb)
+vnc=$(proc_state x11vnc)
+qq=$(proc_state qq)
+node=$(proc_state node)
+
+live=0
+for s in "$xvfb" "$vnc" "$qq" "$node"; do [ "$s" = running ] && live=$((live + 1)); done
+[ "$live" -gt 0 ] && [ "$linux_state" = missing ] && linux_state=observed
+
+if ! have_root; then
+    capability=C; reason=no_root_access
+elif [ "$linux_state" = present ]; then
+    capability=B; reason=components_require_owner_handoff
+elif [ "$live" -gt 0 ]; then
+    capability=B; reason=environment_observed_but_unconfigured
+else
+    capability=C; reason=linux_environment_not_configured
+fi
+
+printf '{"schema_version":1,'
+printf '"capability":"%s","capability_reason":"%s",' "$capability" "$reason"
+printf '"environment":{"linux":"%s","rootfs_configured":%s,"arch":"%s"},' \
+    "$linux_state" "$([ "$linux_state" = present ] && echo true || echo false)" \
+    "$(getprop ro.product.cpu.abi 2>/dev/null | sed 's/[^A-Za-z0-9_.-]//g')"
+printf '"components":['
+printf '{"id":"desktop","label":"虚拟桌面","state":"%s","owned":false},' "$xvfb"
+printf '{"id":"vnc","label":"VNC 服务","state":"%s","owned":false},' "$vnc"
+printf '{"id":"qq","label":"QQ 客户端","state":"%s","owned":false},' "$qq"
+printf '{"id":"bridge","label":"协议桥","state":"%s","owned":false}' "$node"
+printf '],'
+if has_pkg com.gaurav.avnc; then desktop_ok=true; else desktop_ok=false; fi
+printf '"actions":{"start":false,"stop":false,"desktop":%s},' "$desktop_ok"
+printf '"personas":%s,' "$(persona_count)"
+printf '"errors":[]}\n'
+exit 0

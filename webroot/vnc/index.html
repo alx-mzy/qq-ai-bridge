@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+
+    <!--
+    noVNC example: lightweight example using minimal UI and features
+
+    This is a self-contained file which doesn't import WebUtil or external CSS.
+
+    Copyright (C) 2019 The noVNC authors
+    noVNC is licensed under the MPL 2.0 (see LICENSE.txt)
+    This file is licensed under the 2-Clause BSD license (see LICENSE.txt).
+
+    Connect parameters are provided in query string:
+        http://example.com/?host=HOST&port=PORT&scale=true
+    -->
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <title>QQ 桌面</title>
+
+    <style>
+
+        html, body {
+            margin: 0; height: 100%; background: #0A0A0C;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body { display: flex; flex-direction: column;
+            font-family: system-ui, -apple-system, "MiSans", sans-serif; }
+        /* 状态只在异常时短暂出现，正常连接时不占任何位置 */
+        #top_bar {
+            position: fixed; left: 50%; top: 8px; z-index: 20;
+            transform: translateX(-50%);
+            background: rgba(23,23,26,.82); color: #F0B04C;
+            font-size: 11px; line-height: 1; padding: 5px 10px;
+            border-radius: 9px; backdrop-filter: blur(8px);
+            opacity: 0; transition: opacity .2s; pointer-events: none;
+        }
+        #top_bar.show { opacity: 1; }
+        #status { text-align: center; }
+        /* 手机上 noVNC 的 canvas 只收 keydown，软键盘只会发 keyCode 229，
+           所以另开一个隐藏 textarea 走 composition/input，把字符按 keysym 转发。 */
+        #kbd_bar { display: flex; gap: 8px; align-items: center; padding: 0; }
+        /* 贴在屏幕左下角而不是 -9999px：WebView 聚焦远处元素时会把整页滚过去；
+           1px + opacity 0 足够让输入法弹出，又看不见 */
+        #kbd { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px;
+               opacity: 0; border: 0; padding: 0; resize: none; z-index: 5; }
+        #kbdBtn {
+            position: fixed; right: 10px; bottom: 12px; z-index: 21;
+            width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+            background: rgba(23,23,26,.55); color: #EDEDF2; opacity: .55;
+            font-size: 17px; line-height: 40px; text-align: center;
+            backdrop-filter: blur(6px); transition: opacity .15s, background .15s;
+        }
+        #kbdBtn:active { opacity: 1; }
+        #kbdBtn[aria-pressed="true"] { background: #3ECF8E; color: #0A0A0C; opacity: 1; }
+        #status { flex: 1 1 auto; text-align: center; }
+        #status.ok { color: #3ECF8E; }
+        #status.err { color: #F0B04C; }
+        #screen {
+            flex: 1 1 auto; overflow: hidden; background: #000;
+            display: flex; align-items: center; justify-content: center;
+        }
+        /* 桌面是按竖屏比例起的：横过来会留大块空白，提示转回竖屏 */
+        @media (orientation: landscape) {
+            #top_bar::after {
+                content: " · 竖屏更舒服";
+                opacity: .7;
+            }
+        }
+
+    </style>
+
+    <script type="module" crossorigin="anonymous">
+        // RFB holds the API to connect and communicate with a VNC server
+        import RFB from './core/rfb.js';
+
+        let rfb;
+        let desktopName;
+
+        // When this function is called we have
+        // successfully connected to a server
+        function connectedToServer(e) {
+            status("", "ok");
+        }
+
+        // This function is called when we are disconnected
+        function disconnectedFromServer(e) {
+            if (e.detail.clean) {
+                status("已断开", "err");
+            } else {
+                status("已断开 · 点上面「重连」", "err");
+            }
+        }
+
+        // When this function is called, the server requires
+        // credentials to authenticate
+        function credentialsAreRequired(e) {
+            const password = prompt("Password required:");
+            rfb.sendCredentials({ password: password });
+        }
+
+        // When this function is called we have received
+        // a desktop name from the server
+        function updateDesktopName(e) {
+            desktopName = e.detail.name;
+        }
+
+        // Since most operating systems will catch Ctrl+Alt+Del
+        // before they get a chance to be intercepted by the browser,
+        // we provide a way to emulate this key sequence.
+        function sendCtrlAltDel() {
+            rfb.sendCtrlAltDel();
+            return false;
+        }
+
+        // Show a status text in the top bar
+        window.addEventListener('error', (ev) => {
+            status('脚本错误：' + (ev.message || ev.type), 'err');
+        });
+        window.addEventListener('unhandledrejection', (ev) => {
+            status('连接异常：' + ((ev.reason && ev.reason.message) || ev.reason || '未知'), 'err');
+        });
+
+        let statusTimer = 0;
+        function status(text, kind) {
+            const bar = document.getElementById('top_bar');
+            const el = document.getElementById('status');
+            el.textContent = text || '';
+            el.className = kind || '';
+            clearTimeout(statusTimer);
+            // 连上不打扰画面；出错才浮出来，几秒后自己收
+            if (kind !== 'ok' && text) {
+                bar.classList.add('show');
+                statusTimer = setTimeout(() => bar.classList.remove('show'), 4000);
+            } else {
+                bar.classList.remove('show');
+            }
+        }
+
+        // This function extracts the value of one variable from the
+        // query string. If the variable isn't defined in the URL
+        // it returns the default value instead.
+        function readQueryVariable(name, defaultValue) {
+            // A URL with a query parameter can look like this:
+            // https://www.example.com?myqueryparam=myvalue
+            //
+            // Note that we use location.href instead of location.search
+            // because Firefox < 53 has a bug w.r.t location.search
+            const re = new RegExp('.*[?&]' + name + '=([^&#]*)'),
+                  match = document.location.href.match(re);
+
+            if (match) {
+                // We have to decode the URL since want the cleartext value
+                return decodeURIComponent(match[1]);
+            }
+
+            return defaultValue;
+        }
+
+        // 按钮可能在精简版里被去掉：用可选链，缺元素也不能中断后续连接逻辑
+        const _cad = document.getElementById('sendCtrlAltDelButton');
+        if (_cad) _cad.onclick = sendCtrlAltDel;
+
+        // Read parameters specified in the URL query string
+        // By default, use the host and port of server that served this file
+        const host = readQueryVariable('host', window.location.hostname);
+        let port = readQueryVariable('port', window.location.port);
+        const password = readQueryVariable('password');
+        const path = readQueryVariable('path', 'websockify');
+
+        // | | |         | | |
+        // | | | Connect | | |
+        // v v v         v v v
+
+        status("正在连接桌面…");
+        // 打开即连，不用再点一次
+
+        // Build the websocket URL used to connect
+        let url;
+        if (window.location.protocol === "https:") {
+            url = 'wss';
+        } else {
+            url = 'ws';
+        }
+        url += '://' + host;
+        if(port) {
+            url += ':' + port;
+        }
+        // path 为空时不要再拼 '/'：noVNC 连 'ws://host:port' 即可，
+        // websockify 会把该路径当作 WS 升级而不是静态文件。
+        url += '/' + path;
+
+        // Creating a new RFB object will start a new connection
+        rfb = new RFB(document.getElementById('screen'), url,
+                      { credentials: { password: password } });
+
+        // Add listeners to important events from the RFB module
+        rfb.addEventListener("connect",  connectedToServer);
+        rfb.addEventListener("disconnect", disconnectedFromServer);
+        rfb.addEventListener("credentialsrequired", credentialsAreRequired);
+        rfb.addEventListener("desktopname", updateDesktopName);
+
+        // Set parameters that can be changed on an active connection
+        /* ---- 手机输入法桥：canvas 收不到软键盘，改成隐藏 textarea + keysym ---- */
+        const kbd = document.getElementById('kbd');
+        const kbdBtn = document.getElementById('kbdBtn');
+        let kbdPrev = '';
+        let composing = false;
+
+        function sendKeysym(ks) {
+            rfb.sendKey(ks, undefined, true);
+            rfb.sendKey(ks, undefined, false);
+        }
+        // ASCII 直接用 Latin-1 keysym；其它字符走 X11 的 Unicode keysym（0x01000000+code point），
+        // x11vnc 会为它临时重映射一个 keycode，所以中文也能落地（已实测）。
+        function sendChar(ch) {
+            if (ch === '\n' || ch === '\r') { sendKeysym(0xFF0D); return; }
+            const cp = ch.codePointAt(0);
+            if (!cp) return;
+            sendKeysym(cp < 0x100 ? cp : 0x01000000 + cp);
+        }
+        function syncKbd() {
+            const v = kbd.value;
+            if (v === kbdPrev) return;
+            if (v.length < kbdPrev.length) {
+                for (let i = v.length; i < kbdPrev.length; i++) sendKeysym(0xFF08); // BackSpace
+            } else {
+                for (const ch of v.slice(kbdPrev.length)) sendChar(ch);
+            }
+            kbdPrev = v;
+            // 攒太多就清一次：textarea 只是转发缓冲，不承载文本
+            if (v.length > 200) { kbd.value = ''; kbdPrev = ''; }
+        }
+        kbd.addEventListener('compositionstart', () => { composing = true; });
+        kbd.addEventListener('compositionend', () => { composing = false; syncKbd(); });
+        kbd.addEventListener('input', (e) => {
+            // 拼音过程中的中间态（"ce"）不能发，否则 guest 里会先打出字母再被汉字覆盖
+            if (composing || e.isComposing) return;
+            syncKbd();
+        });
+        kbd.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); sendKeysym(0xFF0D); }
+            else if (e.key === 'Backspace' && !kbd.value) { e.preventDefault(); sendKeysym(0xFF08); }
+            else if (e.key === 'Escape') { e.preventDefault(); sendKeysym(0xFF1B); }
+            else if (e.key === 'Tab') { e.preventDefault(); sendKeysym(0xFF09); }
+        });
+        kbdBtn.addEventListener('click', () => {
+            const open = kbdBtn.getAttribute('aria-pressed') === 'true';
+            if (open) {
+                kbd.blur();
+                kbdBtn.setAttribute('aria-pressed', 'false');
+            } else {
+                kbd.focus();
+                kbdBtn.setAttribute('aria-pressed', 'true');
+            }
+        });
+        kbd.addEventListener('blur', () => kbdBtn.setAttribute('aria-pressed', 'false'));
+
+        // ?diag=1：临时显示真实尺寸，用来判断 noVNC 到底被塞进了多大的容器
+        if (readQueryVariable('diag', '0') === '1') {
+            const box = document.getElementById('diag');
+            box.style.display = 'block';
+            setInterval(() => {
+                const cv = document.querySelector('#screen canvas');
+                box.textContent = 'win ' + window.innerWidth + 'x' + window.innerHeight +
+                    ' dpr ' + (window.devicePixelRatio || 1) +
+                    ' screen ' + window.screen.width + 'x' + window.screen.height +
+                    ' fb ' + (rfb._fbWidth || 0) + 'x' + (rfb._fbHeight || 0) +
+                    ' canvas ' + (cv ? Math.round(cv.getBoundingClientRect().width) + 'x' +
+                                   Math.round(cv.getBoundingClientRect().height) : '-') +
+                    ' box ' + Math.round(document.getElementById('screen').getBoundingClientRect().width) +
+                    'x' + Math.round(document.getElementById('screen').getBoundingClientRect().height) +
+                    ' clip ' + rfb.clipViewport + ' scale ' + rfb.scaleViewport;
+            }, 500);
+        }
+
+        rfb.viewOnly = readQueryVariable('view_only', false);
+        rfb.scaleViewport = readQueryVariable('scale', true);
+        rfb.resizeSession = readQueryVariable('resize', 'scale') === 'off' ? false : false;
+    </script>
+</head>
+
+<body>
+    <div id="top_bar"><div id="status"></div></div>
+    <button id="kbdBtn" type="button" aria-pressed="false" title="弹出输入法，中文也能打">⌨</button>
+    <div id="diag" style="position:fixed;left:0;top:0;z-index:30;background:#000;color:#0f0;font:11px monospace;padding:2px 4px;display:none"></div>
+    <textarea id="kbd" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    <div id="screen">
+        <!-- This is where the remote screen will appear -->
+    </div>
+</body>
+</html>

@@ -1,0 +1,167 @@
+#!/system/bin/sh
+# ab-persona — 读写 AstrBot 的人格（SQLite 里的 personas 表）。
+# 只做 show / apply 两件事；apply 之前先备份数据库，写完读回校验。
+# 所有 jq / python3 调用都走 chroot，宿主不直接碰 guest 的库。
+set -u
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:/usr/bin:/bin
+export PATH LC_ALL=C
+unset ENV
+
+MODDIR=${0%/*}; MODDIR=${MODDIR%/*}
+DATA=${QQAI_DATA:-/data/adb/qq_ai_bridge}
+CONF=$DATA/qqbridge.conf
+STATE=$DATA/state
+
+
+# 旧版把配置和 state 放在模块目录里；刷入更新会整目录替换，所以数据一律放模块外。
+# 这里做一次性搬运，搬完模块目录里留下的副本下次刷入就随它消失，不影响已有数据。
+migrate_legacy() {
+    [ -d "$DATA" ] || mkdir -p "$DATA" 2>/dev/null
+    if [ -f "$MODDIR/scripts/qqbridge.conf" ] && [ ! -f "$CONF" ]; then
+        cp -p "$MODDIR/scripts/qqbridge.conf" "$CONF" 2>/dev/null && chmod 600 "$CONF" 2>/dev/null
+    fi
+    if [ -d "$MODDIR/state" ] && [ ! -d "$STATE" ]; then
+        cp -a "$MODDIR/state" "$STATE" 2>/dev/null || cp -r "$MODDIR/state" "$STATE" 2>/dev/null
+    fi
+    [ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null
+    chmod 700 "$STATE" 2>/dev/null
+}
+
+rootfs=; db=/opt/astrbot/data/data_v4.db; cfg=/opt/astrbot/data/cmd_config.json
+load_conf() {
+    [ -f "$CONF" ] && [ ! -L "$CONF" ] || return 0
+    [ "$(wc -c < "$CONF" 2>/dev/null || echo 99999)" -le 2048 ] || return 0
+    while IFS= read -r line; do
+        case $line in ''|'#'*) continue;; esac
+        k=${line%%=*}; v=${line#*=}
+        case $k in
+            rootfs|astrbot_db|astrbot_config)
+                case $v in /*) ;; *) continue;; esac
+                case $v in */../*|*/..) continue;; esac
+                eval "$k=\$v" ;;
+        esac
+    done < "$CONF"
+}
+migrate_legacy
+load_conf
+[ -n "${astrbot_db:-}" ] && db=$astrbot_db
+[ -n "${astrbot_config:-}" ] && cfg=$astrbot_config
+
+fail() { printf '{"error":"%s"}\n' "$1"; exit "${2:-1}"; }
+ready() {
+    [ -n "$rootfs" ] && [ -d "$rootfs" ] || fail environment_not_configured
+    [ -x "$rootfs/usr/bin/python3" ] || fail python_missing
+    [ -f "$rootfs$db" ] || fail db_missing
+}
+PY() { chroot "$rootfs" /usr/bin/python3 "$@"; }
+
+# 当前生效的人格 id：以 AstrBot 配置为准，读不到就退回 default
+active_persona() {
+    _p=
+    if [ -x "$rootfs/usr/bin/jq" ] && [ -f "$rootfs$cfg" ]; then
+        _p=$(chroot "$rootfs" /usr/bin/jq -r '.agent_runner.config.persona.persona_id // empty' "$cfg" 2>/dev/null)
+    fi
+    case $_p in ''|*[!A-Za-z0-9_.:-]*) _p=default ;; esac
+    printf '%s' "$_p"
+}
+
+valid_b64() { case $1 in ''|*[!A-Za-z0-9+/=]*) return 1;; esac; [ "${#1}" -le 22000 ]; }
+
+# Python 助手写成 heredoc：单引号定界符不做任何展开，
+# 里面的 datetime('now') 这类字面量不会被 shell 吃掉引号。
+write_helper() {
+    _py=$rootfs/tmp/.abp.$$.py
+    cat > "$_py" <<'ABPY'
+import json, sqlite3, sys
+
+mode, db, pid = sys.argv[1], sys.argv[2], sys.argv[3]
+con = sqlite3.connect(db, timeout=10)
+con.execute("pragma busy_timeout = 8000")
+
+if mode == "show":
+    row = con.execute(
+        "select persona_id, system_prompt, updated_at from personas where persona_id = ?", (pid,)
+    ).fetchone()
+    if not row:
+        print(json.dumps({"exists": False, "persona_id": pid}, ensure_ascii=False))
+    else:
+        print(json.dumps({
+            "exists": True, "persona_id": row[0], "prompt": row[1] or "",
+            "chars": len(row[1] or ""), "updated_at": row[2],
+        }, ensure_ascii=False))
+    sys.exit(0)
+
+if mode == "apply":
+    prompt = open(sys.argv[4], encoding="utf-8").read()
+    if not prompt.strip():
+        print(json.dumps({"error": "empty_prompt"})); sys.exit(2)
+    row = con.execute("select id from personas where persona_id = ?", (pid,)).fetchone()
+    if row:
+        con.execute(
+            "update personas set system_prompt = ?, updated_at = datetime('now') where persona_id = ?",
+            (prompt, pid),
+        )
+        created = False
+    else:
+        con.execute(
+            "insert into personas (created_at, updated_at, persona_id, system_prompt,"
+            " begin_dialogs, tools, skills, sort_order)"
+            " values (datetime('now'), datetime('now'), ?, ?, ?, null, null, 0)",
+            (pid, prompt, "[]"),
+        )
+        created = True
+    con.commit()
+    back = con.execute("select system_prompt from personas where persona_id = ?", (pid,)).fetchone()
+    same = bool(back) and (back[0] or "") == prompt
+    print(json.dumps({
+        "ok": same, "persona_id": pid, "created": created, "chars": len(prompt),
+        "verified": same, "restart_required": True,
+    }, ensure_ascii=False))
+    sys.exit(0 if same else 1)
+
+print(json.dumps({"error": "unsupported"})); sys.exit(2)
+ABPY
+    chmod 700 "$_py" 2>/dev/null
+    printf '%s' "$_py"
+}
+
+run_helper() { # run_helper <参数…>：写到 guest /tmp，跑完删掉
+    _py=$(write_helper) || fail helper_write
+    [ -s "$_py" ] || { rm -f "$_py"; fail helper_write; }
+    chroot "$rootfs" /usr/bin/python3 "/tmp/.abp.$$.py" "$@"
+    _rc=$?
+    rm -f "$_py" 2>/dev/null
+    return $_rc
+}
+
+cmd=${1:-show}; shift 2>/dev/null || true
+case $cmd in
+show)
+    ready
+    pid=$(active_persona)
+    run_helper show "$db" "$pid" || fail show_failed
+    ;;
+apply)
+    ready
+    valid_b64 "${1:-}" || fail arguments 2
+    pid=$(active_persona)
+    # 先备份库（只留最近一份），再写
+    cp -p "$rootfs$db" "$rootfs$db.bak-persona" 2>/dev/null || fail backup_failed
+    _txt=$rootfs/tmp/.abp.$$.txt
+    printf '%s' "$1" | base64 -d > "$_txt" 2>/dev/null || { rm -f "$_txt"; fail decode; }
+    chmod 600 "$_txt" 2>/dev/null
+    [ "$(wc -c < "$_txt" 2>/dev/null || echo 999999)" -le 16000 ] || { rm -f "$_txt"; fail too_large; }
+    run_helper apply "$db" "$pid" "/tmp/.abp.$$.txt"
+    _rc=$?
+    rm -f "$_txt" 2>/dev/null
+    [ "$_rc" -eq 0 ] || exit "$_rc"
+    ;;
+restore)
+    ready
+    [ -f "$rootfs$db.bak-persona" ] || fail backup_missing
+    cp -p "$rootfs$db.bak-persona" "$rootfs$db" || fail restore_failed
+    printf '{"ok":true,"restart_required":true}\n'
+    ;;
+*) fail unsupported 2 ;;
+esac
+exit 0

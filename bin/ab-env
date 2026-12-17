@@ -1,0 +1,241 @@
+#!/system/bin/sh
+# ab-env — 环境自检（只读，不改任何文件）。
+#
+# 目的：把这个模块刷到一台陌生手机上时，先回答一个问题：
+#   "这台机器现在缺什么？要装什么？"
+# 输出固定 JSON，WebUI 的「环境」页直接渲染；每一步都带 fix 字段，
+# 对应 scripts/setup.sh 里能自动补上的步骤（rootfs/deps/qq/astrbot/openqq/link）。
+#
+# 用法：
+#   ab-env check    # 完整自检 JSON
+#   ab-env ready    # 同上，全部就绪时退出码 0，否则 1
+set -u
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:/data/adb/magisk:/usr/bin:/bin
+export PATH LC_ALL=C
+unset ENV
+
+# 支持相对/绝对路径调用：用 basename 反推模块根目录（直接 ${0%/*} 在 `sh setup.sh` 时会算成 "setup.sh"）
+SELF=$0
+case $SELF in
+    */*) SELF=$(cd "${SELF%/*}" 2>/dev/null && pwd)/${SELF##*/} ;;
+    *)   SELF=$(cd . 2>/dev/null && pwd)/${SELF##*/} ;;
+esac
+MODDIR=${SELF%/*}
+MODDIR=${MODDIR%/*}
+DATA=${QQAI_DATA:-/data/adb/qq_ai_bridge}
+CONF=$DATA/qqbridge.conf
+STATE=$DATA/state
+# 新装环境的默认落地位置：跟数据放一起，卸载模块不会连带删掉
+DEFAULT_ROOTFS=$DATA/rootfs
+
+rootfs= ws= openqq_dir=/opt/openqq astrbot_dir=/opt/astrbot qq_dir=/opt/QQ
+
+load_conf() {
+    [ -f "$CONF" ] && [ ! -L "$CONF" ] || return 0
+    [ "$(wc -c < "$CONF" 2>/dev/null || echo 99999)" -le 2048 ] || return 0
+    while IFS= read -r line; do
+        case $line in ''|'#'*) continue;; esac
+        k=${line%%=*}; v=${line#*=}
+        case $v in /*) ;; *) continue;; esac
+        case $v in */../*|*/..) continue;; esac
+        case $k in
+            rootfs) rootfs=$v ;;
+            workspace) ws=$v ;;
+            openqq_dir) openqq_dir=$v ;;
+            astrbot_dir) astrbot_dir=$v ;;
+            qq_dir) qq_dir=$v ;;
+        esac
+    done < "$CONF"
+}
+
+# 用 [[:cntrl:]] 而不是 tr 的 \000-\037 区间：toybox 的 tr 会把这种区间解析错，
+# 连普通的 '-' 都会被删掉（实测 /system/bin/sh 下 arm64-v8a 变成 arm64v8a）。
+json_escape() { printf '%s' "$1" | sed -e 's/[[:cntrl:]]//g' -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+out= first=1
+add() { # add <key> <label> <ok|warn|fail> <detail> [fix_step]
+    [ "$first" = 1 ] || out="$out,"
+    first=0
+    out="$out{\"key\":\"$1\",\"label\":\"$(json_escape "$2")\",\"state\":\"$3\",\"detail\":\"$(json_escape "$4")\",\"fix\":\"${5:-}\"}"
+    case $3 in fail) fails=$((fails + 1)) ;; warn) warns=$((warns + 1)) ;; esac
+}
+
+fails=0; warns=0
+load_conf
+
+# ---------- 1. 运行前提 ----------
+if [ "$(id -u 2>/dev/null)" = 0 ]; then
+    add root "Root 权限" ok "已获得 root"
+else
+    add root "Root 权限" fail "没有 root，模块里的任何操作都无法执行"
+fi
+
+if [ -d /data/adb/ksu ]; then _m="KernelSU"
+elif [ -d /data/adb/magisk ]; then _m="Magisk"
+elif [ -d /data/adb/ap ]; then _m="APatch"
+else _m=""; fi
+if [ -n "$_m" ]; then
+    add manager "模块管理器" ok "$_m"
+else
+    add manager "模块管理器" warn "没检测到 KernelSU/Magisk，模块仍可手动用 shell 跑"
+fi
+# 面板靠管理器注入的 WebUI 接口跑；Magisk 没有，只能用命令行
+case $_m in
+    KernelSU|APatch) add webui "面板入口" ok "$_m 提供模块 WebUI" ;;
+    Magisk) add webui "面板入口" warn "Magisk 没有模块 WebUI：只能用命令行（见交接文档）" ;;
+    *) add webui "面板入口" warn "没检测到支持 WebUI 的管理器" ;;
+esac
+# 守护器要在私有挂载命名空间里补 /dev /proc /sys：内核禁用 unshare 就跑不起来
+if unshare -m /system/bin/true >/dev/null 2>&1 || unshare -m /system/bin/sh -c 'exit 0' >/dev/null 2>&1; then
+    add kernel "内核能力" ok "支持命名空间与挂载"
+else
+    add kernel "内核能力" fail "内核不允许 unshare -m：这套栈起不来（部分定制内核）"
+fi
+
+_arch=$(getprop ro.product.cpu.abi 2>/dev/null)
+case "$_arch" in
+    arm64-v8a) add arch "CPU 架构" ok "$_arch" ;;
+    '') add arch "CPU 架构" warn "读不到 ABI，按 arm64 继续" ;;
+    *) add arch "CPU 架构" fail "$_arch 不受支持：Linux QQ 与 AstrBot 的现成包都是 arm64" ;;
+esac
+
+# /data 剩余空间：跑完整栈大约要 4~5GB（rootfs + 依赖 + QQ + AstrBot）
+_free_kb=$(df -Pk /data 2>/dev/null | awk 'NR>1 {print $4; exit}')
+case $_free_kb in ''|*[!0-9]*) _free_kb=0 ;; esac
+_free_gb=$((_free_kb / 1024 / 1024))
+if [ "$_free_kb" -ge 8388608 ]; then
+    add space "磁盘空间" ok "可用 ${_free_gb}GB"
+elif [ "$_free_kb" -ge 5242880 ]; then
+    add space "磁盘空间" warn "可用 ${_free_gb}GB，整套约 4GB，余量不多" rootfs
+else
+    add space "磁盘空间" fail "可用 ${_free_gb}GB，整套约需 5GB" rootfs
+fi
+
+# ---------- 2. Linux 环境 ----------
+if [ -n "$rootfs" ] && [ -d "$rootfs" ] && [ -x "$rootfs/bin/sh" ]; then
+    add rootfs "Linux 环境" ok "$rootfs"
+    linux_ok=1
+else
+    if [ -d "$DEFAULT_ROOTFS" ] && [ -x "$DEFAULT_ROOTFS/bin/sh" ]; then
+        add rootfs "Linux 环境" warn "已装好但配置没指向它：$DEFAULT_ROOTFS" link
+    else
+        add rootfs "Linux 环境" fail "还没有可用的 Linux 环境（会下载 Debian 精简 rootfs）" rootfs
+    fi
+    linux_ok=0
+fi
+
+# ---------- 3. 依赖工具（在 rootfs 里） ----------
+missing=
+if [ "$linux_ok" = 1 ]; then
+    for t in usr/bin/jq usr/bin/curl usr/bin/Xvfb usr/bin/x11vnc usr/bin/xdotool usr/bin/python3; do
+        [ -x "$rootfs/$t" ] || missing="$missing ${t##*/}"
+    done
+    # node 可能在 /usr/bin 或 /usr/local/bin
+    [ -x "$rootfs/usr/bin/node" ] || [ -x "$rootfs/usr/local/bin/node" ] || missing="$missing node"
+    if [ -n "$missing" ]; then
+        add tools "系统依赖" fail "缺:$missing" deps
+    else
+        add tools "系统依赖" ok "jq/curl/Xvfb/x11vnc/xdotool/python3/node 齐全"
+    fi
+else
+    add tools "系统依赖" fail "依赖检查需要一个可用的 Linux 环境" rootfs
+fi
+
+# ---------- 4. 三个组件 ----------
+if [ "$linux_ok" = 1 ] && { [ -x "$rootfs$qq_dir/qq" ] || [ -x "$rootfs$qq_dir/QQ" ]; }; then
+    add qq "Linux QQ 客户端" ok "$qq_dir"
+elif [ "$linux_ok" = 1 ] && [ -d "$rootfs$qq_dir" ]; then
+    add qq "Linux QQ 客户端" warn "目录在但找不到启动程序" qq
+else
+    add qq "Linux QQ 客户端" fail "未安装（点一键准备会从腾讯官方服务器下载 arm64 安装包）" qq
+fi
+
+if [ "$linux_ok" = 1 ] && [ -x "$rootfs$astrbot_dir/.venv/bin/astrbot" ]; then
+    _av=
+    for _m in "$rootfs$astrbot_dir"/.venv/lib/python3*/site-packages/*str*ot-*.dist-info/METADATA; do
+        [ -f "$_m" ] || continue
+        case $_m in *astrbot-*|*AstrBot-*) ;; *) continue ;; esac
+        _av=$(sed -n 's/^Version: //p' "$_m" 2>/dev/null | head -n 1)
+        break
+    done
+    if [ -n "$_av" ]; then add astrbot "AstrBot 大脑" ok "AstrBot $_av"
+    else add astrbot "AstrBot 大脑" ok "已安装"; fi
+elif [ "$linux_ok" = 1 ] && [ -d "$rootfs$astrbot_dir" ]; then
+    add astrbot "AstrBot 大脑" warn "目录在但虚拟环境不完整" astrbot
+else
+    add astrbot "AstrBot 大脑" fail "未安装" astrbot
+fi
+
+# OpenQQ 在共享目录里（chroot 内的 /workspace 是宿主 workspace 的 bind mount）
+if [ -n "$ws" ] && [ -f "$ws/openqq/package.json" ]; then
+    add openqq "OpenQQ 协议桥" ok "$ws/openqq"
+else
+    for c in "$DATA/workspace/openqq" /data/local/tmp/eta/openqq /data/local/tmp/openqq; do
+        if [ -f "$c/package.json" ]; then
+            add openqq "OpenQQ 协议桥" warn "找到 $c，但配置里的 workspace 没指向它的上级目录" link
+            openqq_found=1
+            break
+        fi
+    done
+    [ -n "${openqq_found:-}" ] || add openqq "OpenQQ 协议桥" fail "未下载" openqq
+fi
+
+# 对接状态：AstrBot 的 aiocqhttp 平台 + OpenQQ 的反向 WS 必须都指向 6199
+_wire=unknown
+if [ "$linux_ok" = 1 ] && [ -x "$rootfs/usr/bin/jq" ]; then
+    _cfg=$rootfs$astrbot_dir/data/cmd_config.json
+    _oqc=$ws/openqq/config/openqq.json
+    if [ -f "$_cfg" ] && [ -f "$_oqc" ]; then
+        _has=$(chroot "$rootfs" /usr/bin/jq -r 'any((.platform // [])[]; .id == "openqq")' "$astrbot_dir/data/cmd_config.json" 2>/dev/null)
+        _port=$(chroot "$rootfs" /usr/bin/jq -r 'first((.platform // [])[] | select(.id=="openqq") | .ws_reverse_port // empty) // empty' "$astrbot_dir/data/cmd_config.json" 2>/dev/null)
+        _rev=$(grep -c '127.0.0.1:6199' "$_oqc" 2>/dev/null || echo 0)
+        if [ "$_has" = true ] && [ "$_port" = 6199 ] && [ "$_rev" -ge 1 ]; then
+            add wire "平台对接" ok "OpenQQ → 127.0.0.1:6199 → AstrBot"
+        else
+            add wire "平台对接" warn "两边没对上（AstrBot 平台缺 openqq 或 OpenQQ 没指 6199）" wire
+        fi
+    else
+        add wire "平台对接" warn "配置还没生成，启动一次后跑 wire 步骤" wire
+    fi
+fi
+
+# 数据目录里是否已经有可用配置
+if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
+    add conf "配置文件" ok "$CONF"
+else
+    add conf "配置文件" warn "没有 qqbridge.conf，安装向导会生成" link
+fi
+
+# ---------- 5. AstrBot 面板（用户要求：一键进入） ----------
+dash="unknown"
+if [ "$linux_ok" = 1 ] && [ -x "$rootfs/usr/bin/jq" ] && [ -f "$rootfs$astrbot_dir/data/cmd_config.json" ]; then
+    dash=$(chroot "$rootfs" /usr/bin/jq -r 'if (.dashboard.enable // false) then "on" else "off" end' \
+        "$astrbot_dir/data/cmd_config.json" 2>/dev/null)
+    case $dash in on|off) ;; *) dash=unknown ;; esac
+fi
+case $dash in
+    on) add dashboard "AstrBot 面板" ok "已开启（由面板里的一键入口自动打开）" ;;
+    off) add dashboard "AstrBot 面板" warn "已关闭；点「进入 AstrBot」会自动打开并重启大脑" ;;
+    *) add dashboard "AstrBot 面板" warn "读不到 AstrBot 配置（还没装或没配好）" astrbot ;;
+esac
+
+# ---------- 6. 安装状态 ----------
+_setup=null
+if [ -f "$STATE/setup.state" ] && [ ! -L "$STATE/setup.state" ]; then
+    _st=$(head -c 400 "$STATE/setup.state" 2>/dev/null | tr '\n' ' ')
+    _step=$(printf '%s' "$_st" | sed -n 's/.*step=\([a-z]*\).*/\1/p')
+    _status=$(printf '%s' "$_st" | sed -n 's/.*status=\([a-z]*\).*/\1/p')
+    _setup="{\"step\":\"${_step:-}\",\"status\":\"${_status:-unknown}\"}"
+fi
+_installing=false
+[ -f "$STATE/setup.lock" ] && _installing=true
+
+_ready=true; [ "$fails" -gt 0 ] && _ready=false
+printf '{"ok":true,"ready":%s,"fails":%s,"warns":%s,"rootfs":"%s","arch":"%s","installing":%s,"setup":%s,"checks":[%s]}\n' \
+    "$_ready" "$fails" "$warns" "$(json_escape "${rootfs:-}")" "$(json_escape "${_arch:-}")" \
+    "$_installing" "$_setup" "$out"
+
+case ${1:-check} in
+    ready) [ "$_ready" = true ] && exit 0 || exit 1 ;;
+    *) exit 0 ;;
+esac

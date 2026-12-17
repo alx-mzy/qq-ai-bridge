@@ -1,0 +1,82 @@
+#!/system/bin/sh
+# ab-provider-hot — 改模型不重启：写盘 + 让模块自带的小插件原地改内存里的 model。
+#
+# 为什么不走面板 API：PUT /api/v1/providers/by-id 会 await provider_manager.reload()
+# 重建实例，实测一次约 100 秒，期间面板 API 全部排队，比重启（约 30 秒）还糟。
+# 而 openai 适配器每次请求用 self.get_model()，插件只要调实例的 set_model() 就够。
+#
+# 流程：
+#   1) ab-config save 写盘（保留备份 / key 归整 / 校验）
+#   2) 往 rootfs 的 /opt/astrbot/data/qqai_hot.req 写请求（插件每秒扫一次）
+#   3) 等插件写 qqai_hot.ack，最多 10 秒
+#   4) 拿到 ack → hot:true；没拿到（插件没装/没加载）→ hot:false，界面露出手动重载
+set -u
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:/data/adb/magisk:/usr/bin:/bin
+export PATH LC_ALL=C
+unset ENV
+
+MODDIR=${0%/*}; MODDIR=${MODDIR%/*}
+DATA=${QQAI_DATA:-/data/adb/qq_ai_bridge}
+CONF=$DATA/qqbridge.conf
+
+rootfs=
+load_conf() {
+    [ -f "$CONF" ] && [ ! -L "$CONF" ] || return 0
+    [ "$(wc -c < "$CONF" 2>/dev/null || echo 99999)" -le 2048 ] || return 0
+    while IFS= read -r line; do
+        case $line in ''|'#'*) continue;; esac
+        k=${line%%=*}; v=${line#*=}
+        case $v in /*) ;; *) continue;; esac
+        case $v in */../*|*/..) continue;; esac
+        case $k in rootfs) rootfs=$v ;; esac
+    done < "$CONF"
+}
+load_conf
+
+fail() { printf '{"error":"%s"}\n' "$1"; exit "${2:-1}"; }
+valid_b64() { case $1 in ''|*[!A-Za-z0-9+/=]*) return 1;; esac; [ "${#1}" -le 20000 ]; }
+
+cmd=${1:-}; shift 2>/dev/null || true
+case $cmd in
+apply)
+    [ $# -eq 1 ] || fail arguments 2
+    _b=$(printf '%s' "$1" | tr -d ' \t\r\n')
+    valid_b64 "$_b" || fail rejected 2
+    [ -n "$rootfs" ] && [ -d "$rootfs/opt/astrbot/data" ] || fail environment_not_configured
+
+    # 1) 写盘
+    _saved=$("$MODDIR/bin/ab-config" save "$_b" 2>/dev/null)
+    case $(printf '%s' "$_saved" | tr -d ' ') in
+        *'"ok":true'*) ;;
+        *) fail save_failed ;;
+    esac
+
+    _dir=$rootfs/opt/astrbot/data
+    _req=$_dir/qqai_hot.req
+    _ack=$_dir/qqai_hot.ack
+    rm -f "$_ack" 2>/dev/null
+
+    # 2) 请求文件：就是面板传来的 JSON（含 id / model）
+    printf '%s' "$_b" | base64 -d > "$_req" 2>/dev/null || { rm -f "$_req"; fail decode; }
+    chmod 600 "$_req" 2>/dev/null
+
+    # 3) 等插件回执
+    _i=0
+    while [ "$_i" -lt 20 ]; do
+        [ -f "$_ack" ] && break
+        sleep 0.5 2>/dev/null || sleep 1
+        _i=$((_i + 1))
+    done
+    if [ -f "$_ack" ] && grep -q '"ok": *true' "$_ack" 2>/dev/null; then
+        _detail=$(sed -n 's/.*"detail": *"\([^"]*\)".*/\1/p' "$_ack" 2>/dev/null)
+        rm -f "$_ack" 2>/dev/null
+        printf '{"ok":true,"hot":true,"provider_id":"%s","restart_required":false}\n' \
+            "${_detail:-ok}"
+    else
+        # 插件没装 / 没加载：配置已写盘，如实告诉界面需要手动重载
+        rm -f "$_ack" "$_req" 2>/dev/null
+        printf '{"ok":true,"hot":false,"restart_required":true,"fallback":"plugin"}\n'
+    fi
+    ;;
+*) fail unsupported 2 ;;
+esac

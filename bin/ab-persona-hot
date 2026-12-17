@@ -1,0 +1,134 @@
+#!/system/bin/sh
+# ab-persona-hot — 通过 AstrBot Dashboard API 原地更新人格（热加载，不重启）。
+#
+# 为什么能热加载：AstrBot 的 PersonaManager.update_persona() 在写库之后会调用
+# get_v3_persona_data() 重建内存里的 personas_v3，之后每轮对话 resolve_selected_persona()
+# 直接用新数据。以前模块直接改 SQLite，内存里还是旧的，所以必须重启。
+#
+# 走的是面板自己的接口（127.0.0.1），用 cmd_config.json 里的 jwt_secret 现签一个
+# 7 天的 JWT，不需要用户密码。面板没开或版本不同就返回错误，由 qqbridge 回退到写库+重启。
+set -u
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:/data/adb/magisk:/usr/bin:/bin
+export PATH LC_ALL=C
+unset ENV
+
+MODDIR=${0%/*}; MODDIR=${MODDIR%/*}
+DATA=${QQAI_DATA:-/data/adb/qq_ai_bridge}
+CONF=$DATA/qqbridge.conf
+
+rootfs=; db=/opt/astrbot/data/data_v4.db; cfg=/opt/astrbot/data/cmd_config.json
+load_conf() {
+    [ -f "$CONF" ] && [ ! -L "$CONF" ] || return 0
+    [ "$(wc -c < "$CONF" 2>/dev/null || echo 99999)" -le 2048 ] || return 0
+    while IFS= read -r line; do
+        case $line in ''|'#'*) continue;; esac
+        k=${line%%=*}; v=${line#*=}
+        case $v in /*) ;; *) continue;; esac
+        case $v in */../*|*/..) continue;; esac
+        case $k in
+            rootfs) rootfs=$v ;;
+            astrbot_db) db=$v ;;
+            astrbot_config) cfg=$v ;;
+        esac
+    done < "$CONF"
+}
+load_conf
+
+fail() { printf '{"error":"%s"}\n' "$1"; exit "${2:-1}"; }
+valid_b64() { case $1 in ''|*[!A-Za-z0-9+/=]*) return 1;; esac; [ "${#1}" -le 22000 ]; }
+
+write_helper() {
+    _py=$rootfs/tmp/.qqhot.$$.py
+    cat > "$_py" <<'HOTPY'
+import json, sys, time, sqlite3, urllib.request
+import jwt
+
+txt_path, db_path, cfg_path = sys.argv[1], sys.argv[2], sys.argv[3]
+prompt = open(txt_path, encoding="utf-8").read()
+if not prompt.strip():
+    print(json.dumps({"error": "empty_prompt"})); sys.exit(2)
+
+cfg = json.load(open(cfg_path, encoding="utf-8"))
+d = cfg.get("dashboard", {}) or {}
+secret = d.get("jwt_secret")
+if not secret:
+    print(json.dumps({"error": "jwt_secret_missing"})); sys.exit(2)
+
+pid = ((cfg.get("agent_runner", {}) or {}).get("config", {}) or {}).get("persona", {}) or {}
+pid = pid.get("persona_id") or "default"
+host = d.get("host") or "127.0.0.1"
+if host == "0.0.0.0":
+    host = "127.0.0.1"
+port = d.get("port") or 6185
+
+# 面板的 update_persona 要求记录已存在；全新安装时先补一条最小记录
+con = sqlite3.connect(db_path, timeout=10)
+con.execute("pragma busy_timeout = 8000")
+row = con.execute("select id from personas where persona_id = ?", (pid,)).fetchone()
+if not row:
+    con.execute(
+        "insert into personas (created_at, updated_at, persona_id, system_prompt,"
+        " begin_dialogs, tools, skills, sort_order)"
+        " values (datetime('now'), datetime('now'), ?, ?, '[]', null, null, 0)",
+        (pid, prompt),
+    )
+    con.commit()
+con.close()
+
+tok = jwt.encode(
+    {"username": d.get("username", "astrbot"), "exp": int(time.time()) + 604800},
+    secret, algorithm="HS256",
+)
+body = json.dumps({"persona_id": pid, "system_prompt": prompt}, ensure_ascii=False).encode("utf-8")
+req = urllib.request.Request(
+    "http://%s:%s/api/persona/update" % (host, port),
+    data=body,
+    headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req, timeout=12) as r:
+        resp = json.loads(r.read().decode("utf-8"))
+except Exception as e:
+    print(json.dumps({"error": "api_unreachable", "detail": str(e)[:120]})); sys.exit(2)
+if resp.get("status") != "ok":
+    print(json.dumps({"error": "api_rejected", "detail": str(resp.get("message"))[:120]})); sys.exit(2)
+
+# 读回确认真的落库了（API 成功但库没变的情况要挡住）
+con = sqlite3.connect(db_path, timeout=10)
+back = con.execute("select system_prompt from personas where persona_id = ?", (pid,)).fetchone()
+con.close()
+same = bool(back) and (back[0] or "") == prompt
+print(json.dumps({
+    "ok": same, "hot": True, "persona_id": pid, "chars": len(prompt),
+    "verified": same, "restart_required": False,
+}, ensure_ascii=False, separators=(",", ":")))
+sys.exit(0 if same else 2)
+HOTPY
+    chmod 700 "$_py" 2>/dev/null
+    printf '%s' "$_py"
+}
+
+cmd=${1:-}; shift 2>/dev/null || true
+case $cmd in
+apply)
+    [ $# -eq 1 ] || fail arguments 2
+    _b=$(printf '%s' "$1" | tr -d ' \t\r\n')
+    valid_b64 "$_b" || fail rejected 2
+    [ -n "$rootfs" ] && [ -d "$rootfs" ] || fail environment_not_configured
+    chroot "$rootfs" /bin/sh -c '[ -x /opt/astrbot/.venv/bin/python ]' 2>/dev/null || fail python_missing
+    [ -f "$rootfs$cfg" ] || fail config_missing
+    [ -f "$rootfs$db" ] || fail db_missing
+    _txt=$rootfs/tmp/.qqhot.$$.txt
+    printf '%s' "$_b" | base64 -d > "$_txt" 2>/dev/null || { rm -f "$_txt"; fail decode; }
+    chmod 600 "$_txt" 2>/dev/null
+    _py=$(write_helper) || { rm -f "$_txt"; fail helper_write; }
+    _out=$(chroot "$rootfs" /opt/astrbot/.venv/bin/python "/tmp/.qqhot.$$.py" \
+        "/tmp/.qqhot.$$.txt" "$db" "$cfg" 2>/dev/null)
+    _rc=$?
+    rm -f "$_txt" "$_py" 2>/dev/null
+    [ "$_rc" -eq 0 ] && [ -n "$_out" ] || fail hot_failed
+    printf '%s\n' "$_out"
+    ;;
+*) fail unsupported 2 ;;
+esac

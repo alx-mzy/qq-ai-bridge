@@ -1,0 +1,1817 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>QQ AI 桥</title>
+<style>
+:root{
+  --bg:#F4F5F7; --bg-elev:#FFFFFF; --bg-sunken:#EDEEF1;
+  --fg:#0D0D0F; --fg-2:#6E6E76; --fg-3:#9A9AA2;
+  --line:rgba(0,0,0,.07); --accent:#2E6BE6; --accent-soft:rgba(46,107,230,.12);
+  --ok:#159C6A; --ok-soft:rgba(21,156,106,.12);
+  --warn:#C2761A; --warn-soft:rgba(194,118,26,.14);
+  --info:#2E6BE6; --info-soft:rgba(46,107,230,.12);
+  --danger:#D9403A; --danger-soft:rgba(217,64,58,.12);
+  --shadow:0 1px 2px rgba(16,20,32,.05),0 8px 24px -12px rgba(16,20,32,.18);
+  --r-card:20px; --r-row:14px; --r-pill:999px;
+  --bar:rgba(255,255,255,.72);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0A0A0C; --bg-elev:#17171A; --bg-sunken:#101013;
+    --fg:#F2F2F5; --fg-2:#9E9EA8; --fg-3:#70707A;
+    --line:rgba(255,255,255,.08); --accent:#6B96FF; --accent-soft:rgba(107,150,255,.16);
+    --ok:#3ECF8E; --ok-soft:rgba(62,207,142,.16);
+    --warn:#F0B04C; --warn-soft:rgba(240,176,76,.16);
+    --info:#6B96FF; --info-soft:rgba(107,150,255,.16);
+    --danger:#FF6B66; --danger-soft:rgba(255,107,102,.16);
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 12px 32px -16px rgba(0,0,0,.7);
+    --bar:rgba(18,18,20,.72);
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--fg)}
+body{font-family:system-ui,-apple-system,"MiSans","HarmonyOS Sans SC","Noto Sans SC",sans-serif;
+  font-size:15px;line-height:1.45;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+button{font:inherit;color:inherit;border:0;background:none;padding:0}
+
+.bar{position:sticky;top:0;z-index:20;padding:calc(8px + env(safe-area-inset-top)) 18px 10px;
+  background:var(--bar);backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);
+  border-bottom:.5px solid var(--line);display:flex;align-items:center;gap:12px}
+.bar h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.2px}
+.bar .sub{font-size:12px;color:var(--fg-2);margin-top:1px}
+.bar .spacer{flex:1}
+.iconbtn{width:36px;height:36px;border-radius:var(--r-pill);display:grid;place-items:center;background:var(--bg-sunken);color:var(--fg-2)}
+.iconbtn:active{transform:scale(.94)} .iconbtn svg{width:18px;height:18px}
+
+main{padding:16px 18px 8px;display:flex;flex-direction:column;gap:22px}
+.view{display:none;flex-direction:column;gap:18px}
+.view.on{display:flex}
+.section{display:flex;flex-direction:column;gap:9px}
+.section > .label{font-size:12.5px;font-weight:600;color:var(--fg-2);padding:0 4px;letter-spacing:.2px}
+
+.card{background:var(--bg-elev);border-radius:var(--r-card);box-shadow:var(--shadow);overflow:hidden}
+.hero{padding:18px}
+.hero .row1{display:flex;align-items:center;gap:10px}
+.hero .tier{min-width:34px;height:34px;padding:0 10px;border-radius:var(--r-pill);display:grid;place-items:center;
+  font-weight:700;font-size:15px;background:var(--accent-soft);color:var(--accent)}
+.hero .tier.ok{background:var(--ok-soft);color:var(--ok)}
+.hero .tier.warn{background:var(--warn-soft);color:var(--warn)}
+.hero h2{margin:0;font-size:17px;font-weight:600}
+.hero p{margin:10px 0 0;font-size:13.5px;color:var(--fg-2)}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);margin-top:16px;border-radius:var(--r-row);overflow:hidden}
+.metric{background:var(--bg-elev);padding:12px 14px}
+.metric .k{font-size:12px;color:var(--fg-3)}
+.metric .v{font-size:15px;font-weight:600;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.rows{background:var(--bg-elev);border-radius:var(--r-card);box-shadow:var(--shadow);overflow:hidden}
+.row{display:flex;align-items:center;gap:13px;padding:12px 16px;min-height:52px}
+.row + .row{border-top:.5px solid var(--line)}
+.row .ic{width:34px;height:34px;flex:0 0 34px;border-radius:11px;display:grid;place-items:center;background:var(--bg-sunken);color:var(--fg-2)}
+.row .ic svg{width:19px;height:19px}
+.row .tx{flex:1;min-width:0}
+.row .tx .t{font-size:15px;font-weight:500}
+.row .tx .d{font-size:12.5px;color:var(--fg-2);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .trail{font-size:13px;color:var(--fg-2);display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.row .trail .mem{font-size:12px;color:var(--fg-3)}
+.row[role="button"]:active{background:var(--bg-sunken)}
+
+.pill{font-size:12px;font-weight:600;padding:4px 9px;border-radius:var(--r-pill);background:var(--bg-sunken);color:var(--fg-2);white-space:nowrap}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.info{background:var(--info-soft);color:var(--info)}
+.pill.danger{background:var(--danger-soft);color:var(--danger)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--fg-3);display:inline-block;margin-right:4px}
+.dot.ok{background:var(--ok)} .dot.info{background:var(--info)} .dot.warn{background:var(--warn)} .dot.danger{background:var(--danger)}
+
+.actions{display:flex;gap:10px;padding:14px 16px;border-top:.5px solid var(--line)}
+.btn{flex:1;height:44px;border-radius:var(--r-row);font-size:15px;font-weight:600;display:grid;place-items:center;
+  background:var(--bg-sunken);color:var(--fg)}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.danger{color:var(--danger)}
+.btn:disabled{opacity:.45}
+.btn.primary:disabled{background:var(--bg-sunken);color:var(--fg-3);opacity:1}
+.note{font-size:12.5px;color:var(--fg-2);padding:2px 6px;line-height:1.5}
+.empty{padding:26px 18px;text-align:center;color:var(--fg-2);font-size:14px}
+.err{color:var(--warn)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+.search{display:flex;align-items:center;gap:9px;background:var(--bg-elev);border-radius:var(--r-row);
+  padding:11px 14px;box-shadow:var(--shadow);color:var(--fg-3)}
+.search svg{width:17px;height:17px;flex:0 0 17px}
+.search input{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;font-size:15px;outline:none}
+.search input::placeholder{color:var(--fg-3)}
+
+.plist{display:flex;flex-direction:column;gap:10px}
+.pitem{display:flex;gap:13px;align-items:center;padding:12px 14px;
+  background:var(--bg-elev);border-radius:var(--r-card);box-shadow:var(--shadow);position:relative}
+.pitem.active{box-shadow:var(--shadow),inset 0 0 0 2px var(--accent)}
+.pitem .ava{width:46px;height:46px;flex:0 0 46px;border-radius:14px;display:grid;place-items:center;
+  font-size:19px;font-weight:600;color:#fff}
+.pitem .body{flex:1;min-width:0}
+.pitem .nm{font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px;min-width:0}
+.pitem .nm .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pitem .nm .cur{flex:0 0 auto;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:var(--r-pill);
+  background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+.pitem .sub{font-size:12.5px;color:var(--fg-2);margin-top:3px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pitem .tags{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+.pitem .tags span{font-size:11px;padding:3px 8px;border-radius:var(--r-pill);
+  background:var(--bg-sunken);color:var(--fg-2)}
+.pitem .star{width:34px;height:34px;flex:0 0 34px;border-radius:50%;display:grid;place-items:center;
+  background:var(--bg-sunken);color:var(--fg-3);transition:transform .15s}
+.pitem .star:active{transform:scale(.9)}
+.pitem .star.on{background:rgba(232,169,59,.18);color:#E8A93B}
+.pitem .star svg{width:16px;height:16px}
+.pitem .del{width:30px;height:30px;flex:0 0 30px;border-radius:50%;background:var(--bg-sunken);
+  color:var(--fg-3);display:grid;place-items:center;font-size:19px;line-height:1}
+.pitem .del.armed{background:var(--danger-soft);color:var(--danger);font-size:15px;font-weight:700}
+
+.hero-card{position:relative;border-radius:var(--r-card);overflow:hidden;background:var(--bg-elev);
+  box-shadow:var(--shadow);padding:18px;display:flex;gap:14px;align-items:center}
+.hero-card .ava{width:52px;height:52px;flex:0 0 52px;border-radius:16px;display:grid;place-items:center;
+  font-size:22px;font-weight:600;color:#fff;background:linear-gradient(150deg,#8E7BEF,#4B3E8F);
+  box-shadow:0 6px 16px -8px rgba(75,62,143,.7)}
+.hero-card .meta{flex:1;min-width:0}
+.hero-card .t{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hero-card .d{font-size:12.5px;color:var(--fg-2);margin-top:4px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.toolbar{display:flex;gap:10px;align-items:stretch}
+.toolbar .search{flex:1;margin:0}
+.addbtn{width:46px;flex:0 0 46px;border-radius:var(--r-row);display:grid;place-items:center;
+  background:var(--accent);color:#fff;box-shadow:0 8px 18px -8px rgba(46,107,230,.75)}
+.addbtn svg{width:22px;height:22px}
+.addbtn:active{transform:scale(.96)}
+
+.empty{padding:34px 20px;text-align:center;background:var(--bg-elev);
+  border-radius:var(--r-card);box-shadow:var(--shadow);color:var(--fg-2);font-size:13.5px}
+.empty .big{font-size:32px;opacity:.25;margin-bottom:10px}
+
+.section-label{font-size:12.5px;font-weight:600;color:var(--fg-2);padding:0 4px;letter-spacing:.2px;margin-bottom:9px}
+
+.field{display:flex;flex-direction:column;gap:8px;padding:14px 16px}
+.field > label{font-size:12.5px;color:var(--fg-2);font-weight:600}
+.field input,.field textarea,.field select{width:100%;border:0;border-radius:12px;background:var(--bg-sunken);color:var(--fg);
+  padding:12px 13px;font:inherit;font-size:15px;line-height:1.5;resize:vertical}
+.field input:disabled{color:var(--fg-3)}
+.field textarea{min-height:130px}
+.field input:focus,.field textarea:focus,.field select:focus{outline:2px solid var(--accent-soft)}
+.hint{font-size:12px;color:var(--fg-3);padding:0 2px;line-height:1.5}
+
+.keyrow{display:flex;gap:8px;align-items:center}
+.keyrow input{flex:1}
+.eye{width:44px;height:44px;flex:0 0 44px;border-radius:12px;background:var(--bg-sunken);color:var(--fg-2);display:grid;place-items:center}
+.eye svg{width:19px;height:19px}
+
+.seg{display:flex;gap:6px;background:var(--bg-sunken);padding:4px;border-radius:12px}
+.seg button{flex:1;height:36px;border-radius:9px;font-size:13px;font-weight:600;color:var(--fg-2)}
+.seg button[aria-pressed="true"]{background:var(--bg-elev);color:var(--fg);box-shadow:var(--shadow)}
+
+.switch{width:50px;height:30px;flex:0 0 50px;border-radius:var(--r-pill);background:var(--bg-sunken);position:relative;transition:background .18s}
+.switch span{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;
+  box-shadow:0 1px 3px rgba(0,0,0,.28);transition:transform .18s}
+.switch[aria-checked="true"]{background:var(--ok)}
+.switch[aria-checked="true"] span{transform:translateX(20px)}
+
+.inset-row{display:flex;align-items:center;gap:10px;padding:10px 0 0}
+.inset-row .tx{flex:1}
+
+.sheet-wrap{position:fixed;inset:0;z-index:50;display:none}
+.sheet-wrap.on{display:block}
+.sheet-wrap .dim{position:absolute;inset:0;background:rgba(0,0,0,.35);backdrop-filter:blur(2px)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:24px 24px 0 0;
+  padding:8px 0 calc(14px + env(safe-area-inset-bottom));max-height:92vh;overflow:auto;
+  box-shadow:0 -12px 40px -18px rgba(0,0,0,.5);animation:up .24s cubic-bezier(.2,.9,.25,1)}
+@keyframes up{from{transform:translateY(18px);opacity:.6}to{transform:none;opacity:1}}
+.sheet .handle{width:38px;height:4px;border-radius:2px;background:var(--fg-3);opacity:.4;margin:6px auto 4px}
+.sheet h3{margin:6px 18px 2px;font-size:19px;font-weight:600}
+.sheet .sub2{margin:2px 18px 0;font-size:12.5px;color:var(--fg-2)}
+
+.curbox{margin:12px 16px 0;background:var(--bg-elev);border-radius:var(--r-row);padding:12px 14px}
+.curbox .k{font-size:12px;color:var(--fg-2);margin-bottom:3px}
+.curbox .v{font-size:15px;font-weight:600;word-break:break-all}
+.curbox .d{font-size:12px;color:var(--fg-3);margin-top:3px;word-break:break-all}
+.curbox.dirty{background:var(--warn-soft)}
+.chips{display:flex;gap:7px;overflow-x:auto;padding:10px 16px 2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;border:0;background:var(--bg-sunken);color:var(--fg-2);border-radius:var(--r-pill);
+  padding:7px 12px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.chip.on{background:var(--accent);color:#fff}
+#modelList{margin:10px 16px 0;max-height:46vh;overflow:auto;-webkit-overflow-scrolling:touch}
+.mrow{background:var(--bg-elev);border-radius:var(--r-row);padding:11px 13px;margin-bottom:8px;display:flex;
+  align-items:center;gap:10px}
+.mrow .tx{flex:1;min-width:0}
+.mrow .t{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mrow .d{font-size:11.5px;color:var(--fg-3);margin-top:2px;word-break:break-all}
+.mrow.on{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.mrow .trail{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:44%}
+
+.logbox{margin:12px 16px 0;background:var(--bg-elev);border-radius:var(--r-row);padding:12px 13px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.5;
+  color:var(--fg-2);max-height:52vh;overflow:auto;white-space:pre-wrap;word-break:break-all;box-shadow:none}
+
+.desk{position:fixed;inset:0;z-index:80;display:none;flex-direction:column;background:#0A0A0C}
+.desk.on{display:flex}
+.desk .dbar{flex:0 0 auto;display:flex;align-items:center;gap:8px;
+  padding:calc(6px + env(safe-area-inset-top)) 12px 6px;background:#17171A;color:#EDEDF2;
+  border-bottom:1px solid rgba(255,255,255,.08)}
+.desk .dbar .dt{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desk .dbar .dbtn{flex:0 0 auto;border:0;background:rgba(255,255,255,.12);color:#EDEDF2;
+  border-radius:var(--r-pill);padding:7px 13px;font-size:12.5px;font-weight:600}
+.desk .dbar .dbtn:active{transform:scale(.95)}
+.desk .dbtn.close{background:rgba(255,255,255,.22)}
+.desk iframe{flex:1 1 auto;width:100%;border:0;background:#000;display:block}
+@media (orientation: landscape){
+  .desk .dbar{padding:2px 8px;gap:6px}
+  .desk .dbar .dt{font-size:12px}
+  .desk .dbar .dbtn{padding:4px 9px;font-size:11.5px}
+}
+
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;padding:8px 14px calc(8px + env(safe-area-inset-bottom));
+  background:var(--bar);backdrop-filter:blur(20px) saturate(1.6);-webkit-backdrop-filter:blur(20px) saturate(1.6);
+  border-top:.5px solid var(--line);display:flex;gap:6px}
+nav.tabs button{flex:1;height:48px;border-radius:var(--r-row);display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:3px;color:var(--fg-3);font-size:11px;font-weight:600}
+nav.tabs button svg{width:21px;height:21px}
+nav.tabs button[aria-selected="true"]{color:var(--accent);background:var(--accent-soft)}
+
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div><h1>QQ AI 桥</h1><div class="sub" id="sub">正在读取状态…</div></div>
+  <div class="spacer"></div>
+  <button class="iconbtn" id="refresh" aria-label="刷新">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+  </button>
+</header>
+
+<main>
+  <section class="view on" id="v-overview">
+    <div class="section"><div class="label">运行状态</div>
+      <div class="card hero">
+        <div class="row1"><div class="tier" id="tier">–</div><div><h2 id="tierTitle">读取中</h2></div></div>
+        <p id="tierDesc">—</p>
+        <div class="metrics">
+          <div class="metric"><div class="k">内存</div><div class="v" id="m-mem">–</div></div>
+          <div class="metric"><div class="k">阶段</div><div class="v" id="m-phase">–</div></div>
+          <div class="metric"><div class="k">AstrBot</div><div class="v" id="m-astrbot">–</div></div>
+          <div class="metric"><div class="k">守护</div><div class="v" id="m-super">–</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section"><div class="label">组件</div><div class="rows" id="componentRows"></div></div>
+
+    <div class="section"><div class="label">入口</div>
+      <div class="rows">
+        <div class="row" id="rowDesktop" role="button" tabindex="0">
+          <div class="ic" id="icDesktop"></div>
+          <div class="tx"><div class="t" id="desktopTitle">QQ 桌面</div><div class="d" id="desktopDesc">看画面、掉线重登</div></div>
+          <div class="trail">›</div>
+        </div>
+        <div class="row" id="rowAbDash" role="button" tabindex="0">
+          <div class="ic" id="icAbDash"></div>
+          <div class="tx"><div class="t">AstrBot 面板</div><div class="d" id="abDashDesc">插件与平台设置</div></div>
+          <div class="trail">›</div>
+        </div>
+      </div>
+      <div class="note" id="desktopNote"></div>
+    </div>
+
+    <div class="section"><div class="label">控制</div>
+      <div class="card"><div class="actions" style="border-top:0">
+        <button class="btn primary" id="btnStart">启动</button>
+        <button class="btn" id="btnRestart">重启</button>
+        <button class="btn danger" id="btnStop">停止</button>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="view" id="v-access">
+    <div class="section"><div class="label">模型</div>
+      <div class="rows" id="providerRows"></div>
+      <div class="note" id="providerNote">读取中…</div>
+    </div>
+
+    <div class="section"><div class="label">当前</div>
+      <div class="rows">
+        <div class="row" id="rowModel" role="button" tabindex="0">
+          <div class="ic" id="icModel"></div>
+          <div class="tx"><div class="t" id="modelName">未选择</div><div class="d" id="modelMeta">点按选择</div></div>
+          <div class="trail">›</div>
+        </div>
+        <div class="row" id="rowAbRestart" role="button" tabindex="0">
+          <div class="ic" id="icRestart"></div>
+          <div class="tx"><div class="t">手动重载大脑</div><div class="d">热加载失败时才需要</div></div>
+          <div class="trail">›</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="v-personas">
+    <div>
+      <div class="section-label">人格</div>
+      <div class="hero-card" id="rowAbPersona" role="button" tabindex="0">
+        <div class="ava" id="abPersonaAva">鱼</div>
+        <div class="meta">
+          <div class="t" id="abPersonaId">读取中…</div>
+          <div class="d" id="abPersonaDesc">—</div>
+        </div>
+        <span class="pill ok">生效中</span>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-label" id="personaCount">角色卡</div>
+      <div class="toolbar">
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4" stroke-linecap="round"/></svg>
+          <input id="search" type="search" placeholder="搜索" autocomplete="off">
+        </div>
+        <button class="addbtn" id="rowImport" aria-label="导入角色卡">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+        </button>
+        <input type="file" id="importFile" accept=".json,.txt,application/json,text/plain" hidden>
+      </div>
+      <div class="plist" id="personaGrid" style="margin-top:10px"></div>
+    </div>
+
+  </section>
+
+  <section class="view" id="v-diag">
+    <div class="section"><div class="label">日志</div>
+      <div class="card">
+        <div class="field" style="padding-bottom:6px">
+          <div class="seg" id="logSeg">
+            <button data-log="stack" aria-pressed="true">守护</button>
+            <button data-log="astrbot" aria-pressed="false">AstrBot</button>
+            <button data-log="openqq" aria-pressed="false">OpenQQ</button>
+          </div>
+        </div>
+        <div class="logbox" id="logBox">点上方切换来源</div>
+        <div class="actions">
+          <button class="btn" id="logRefresh">刷新</button>
+          <button class="btn" id="btnSelfCheck">自检</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section"><div class="label">设置</div>
+      <div class="rows">
+        <div class="row">
+          <div class="ic" id="icLogSwitch"></div>
+          <div class="tx"><div class="t">记录日志</div><div class="d" id="logModeDesc">记录中</div></div>
+          <button class="switch" id="swLog" role="switch" aria-checked="true"><span></span></button>
+        </div>
+        <div class="row" id="rowCleanLogs" role="button" tabindex="0">
+          <div class="ic" id="icClean"></div>
+          <div class="tx"><div class="t">清理日志</div><div class="d" id="logSizeDesc">0 KB</div></div>
+          <div class="trail">›</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section"><div class="label">模块</div>
+      <div class="rows">
+        <div class="row" id="rowEnv" role="button" tabindex="0">
+          <div class="ic" id="icEnv"></div>
+          <div class="tx"><div class="t">环境自检</div><div class="d" id="envDesc">检查中…</div></div>
+          <div class="trail">›</div>
+        </div>
+        <div class="row"><div class="ic" id="icVer"></div><div class="tx"><div class="t">版本</div><div class="d" id="setVersion">–</div></div></div>
+        <div class="row"><div class="ic" id="icRaw"></div><div class="tx"><div class="t">Linux 环境</div><div class="d" id="setRootfs">–</div></div></div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<div class="sheet-wrap" id="provWrap">
+  <div class="dim" id="provDim"></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="handle"></div>
+    <h3 id="provTitle">Provider</h3>
+    <div class="sub2" id="provSub"></div>
+    <div class="field">
+      <label for="pfId">标识</label>
+      <input id="pfId" maxlength="64" placeholder="例如 my_provider" spellcheck="false" autocomplete="off">
+
+      <label for="pfBase">Base URL</label>
+      <input id="pfBase" inputmode="url" placeholder="https://api.openai.com/v1" spellcheck="false" autocomplete="off">
+
+      <label for="pfKey">API Key</label>
+      <div class="keyrow">
+        <input id="pfKey" type="password" placeholder="留空表示保留已有密钥" spellcheck="false" autocomplete="off">
+        <button class="eye" id="pfEye" aria-label="显示或隐藏"></button>
+      </div>
+      <div class="hint" id="pfKeyState">未设置</div>
+
+      <label>Endpoint 模式</label>
+      <div class="seg" id="pfType">
+        <button data-type="openai_chat_completion" aria-pressed="true">Chat Completions</button>
+        <button data-type="openai_responses" aria-pressed="false">Responses</button>
+      </div>
+
+      <label for="pfTimeout">超时（秒）</label>
+      <input id="pfTimeout" type="number" min="1" max="600" inputmode="numeric" placeholder="120">
+
+      <div class="inset-row">
+        <div class="tx"><div class="t">启用</div></div>
+        <button class="switch" id="pfEnable" role="switch" aria-checked="true"><span></span></button>
+      </div>
+    </div>
+    <div class="actions" style="border-top:0">
+      <button class="btn" id="provTest">测试连接</button>
+      <button class="btn primary" id="provSave">保存</button>
+    </div>
+    <div class="note" id="provMsg"></div>
+  </div>
+</div>
+
+<div class="sheet-wrap" id="modelWrap">
+  <div class="dim" id="modelDim"></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="handle"></div>
+    <h3>选择模型</h3>
+    <div class="sub2" id="modelSub">拉取 /v1/models</div>
+
+    <div class="curbox" id="modelCur"></div>
+
+    <div style="padding:10px 16px 0">
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4" stroke-linecap="round"/></svg>
+        <input id="modelSearch" type="search" placeholder="搜索模型 / 厂商" autocomplete="off">
+      </div>
+    </div>
+    <div class="chips" id="modelVendors"></div>
+    <div class="rows" id="modelList"></div>
+
+    <div class="actions" id="modelFoot" style="margin-top:14px">
+      <button class="btn" id="modelRestart" disabled>手动重载大脑</button>
+    </div>
+    <div class="note" id="modelNote">切换即热生效，不用重启</div>
+  </div>
+</div>
+
+<div class="sheet-wrap" id="sheetWrap">
+  <div class="dim" id="sheetDim"></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="handle"></div>
+    <h3 id="sheetTitle">编辑角色</h3>
+    <div class="sub2" id="pfMeta"></div>
+    <div class="field">
+      <label for="pfName">名称</label>
+      <input id="pfName" maxlength="20" placeholder="例如：闻溪">
+      <label for="pfTags">标签</label>
+      <input id="pfTags" maxlength="40" placeholder="标签，逗号分隔">
+      <label for="pfPrompt">人格设定 · 原文可直接修改</label>
+      <textarea id="pfPrompt" placeholder="把角色卡原文粘进来，或在这里直接改。" style="min-height:32vh;max-height:46vh"></textarea>
+    </div>
+    <div class="actions" style="border-top:0">
+      <button class="btn primary" id="pfSaveBtn">保存</button>
+      <button class="btn" id="pfApply">写入并生效</button>
+    </div>
+    <div class="actions" style="border-top:0;padding-top:0">
+      <button class="btn" id="pfActivate">应用为当前</button>
+      <button class="btn danger" id="pfDelete">删除</button>
+    </div>
+    <div class="note" id="pfApplyMsg"></div>
+    <div class="actions" id="pfRestartRow" style="display:none;border-top:0">
+      <button class="btn primary" id="pfRestart">手动重载生效</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-wrap" id="envWrap">
+  <div class="dim" id="envDim"></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="handle"></div>
+    <h3>环境自检</h3>
+    <div class="sub2" id="envSub">—</div>
+    <div class="rows" id="envRows" style="margin:12px 16px 0"><div class="empty">检查中…</div></div>
+    <div class="actions" style="border-top:0;margin-top:14px">
+      <button class="btn" id="envRefresh">重新检查</button>
+      <button class="btn primary" id="envInstall">一键准备</button>
+    </div>
+    <div class="note" id="envNote">按缺失项安装，已装好的跳过</div>
+    <div class="logbox" id="envLog" style="display:none">—</div>
+  </div>
+</div>
+
+<div class="desk" id="deskWrap">
+  <div class="dbar">
+    <div class="dt">QQ 桌面</div>
+    <button class="dbtn" id="deskRotate" type="button">横屏</button>
+    <button class="dbtn" id="deskReload" type="button">重连</button>
+    <button class="dbtn" id="deskBrowser" type="button">浏览器</button>
+    <button class="dbtn close" id="deskClose" type="button">关闭</button>
+  </div>
+  <iframe id="deskFrame" title="QQ 桌面" allow="clipboard-read; clipboard-write"></iframe>
+</div>
+
+<div class="desk" id="abWrap">
+  <div class="dbar">
+    <div class="dt">AstrBot 面板</div>
+    <button class="dbtn" id="abReload" type="button">重连</button>
+    <button class="dbtn" id="abBrowser" type="button">浏览器</button>
+    <button class="dbtn close" id="abClose" type="button">关闭</button>
+  </div>
+  <iframe id="abFrame" title="AstrBot 面板"></iframe>
+</div>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" aria-selected="true" data-view="overview">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+    概览
+  </button>
+  <button role="tab" aria-selected="false" data-view="access">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9h5l2.5 6H16" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18.5" cy="15" r="2.2"/><circle cx="18.5" cy="6.5" r="2.2"/><path d="M4 6.5h4" stroke-linecap="round"/></svg>
+    接入
+  </button>
+  <button role="tab" aria-selected="false" data-view="personas">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8.5" r="3.8"/><path d="M5 20c1.1-3.2 3.7-4.9 7-4.9s5.9 1.7 7 4.9" stroke-linecap="round"/></svg>
+    角色
+  </button>
+  <button role="tab" aria-selected="false" data-view="diag">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4" stroke-linecap="round"/></svg>
+    诊断
+  </button>
+</nav>
+
+<script>
+'use strict';
+const HELPER = '/data/adb/modules/qq_ai_bridge/bin/qqbridge';
+const PREVIEW = new URLSearchParams(location.search).get('preview') === '1';
+const $ = (id) => document.getElementById(id);
+
+// WebUI 里按返回键默认会直接退出整个界面。这里用 history 压一层：
+// 打开弹层/二级页时 pushState，返回时先关掉它，再按一次才退出。
+const overlayStack = [];
+function pushOverlay(name){
+  overlayStack.push(name);
+  try { history.pushState({ qqaiOverlay: name }, ''); } catch (e) {}
+}
+window.addEventListener('popstate', () => {
+  // 浏览器已回退一层，把对应的弹层关掉
+  const name = overlayStack.pop();
+  if (!name) return;
+  if (name === 'prov') closeProv(true);
+  else if (name === 'model') closeModels(true);
+  else if (name === 'persona') closePersona(true);
+  else if (name === 'desk') closeDesk(true);
+  else if (name === 'abdash') closeAbDash(true);
+  else if (name === 'env') closeEnv(true);
+});
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// 不同 KernelSU 管理器版本的 exec 形态不一样：回调式 (cmd, opts, cbName)、
+// Promise 式 (cmd, opts) 返回 {errno,stdout,stderr} 或直接返回字符串、以及只收 cmd 的实现。
+// 这里同时挂回调并接收返回值，两条路谁先到用谁，并统一成 {errno,stdout,stderr}。
+function getBridge(){
+  const b = window.ksu || window.kernelsu;
+  return (b && typeof b.exec === 'function') ? b : null;
+}
+
+// 管理器可能在页面脚本执行之后才注入 ksu 对象（onPageFinished 时机不定），
+// 所以先轮询等它出现，避免一次抢跑就把整个界面判成"助手不可用"。
+function waitForBridge(timeoutMs){
+  const deadline = Date.now() + (timeoutMs || 8000);
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      const b = getBridge();
+      if (b) return resolve(b);
+      if (Date.now() > deadline) return reject(new Error('no_bridge'));
+      setTimeout(tick, 60);
+    };
+    tick();
+  });
+}
+
+function bridgeCall(cmd){
+  const b = getBridge();
+  if (!b) return Promise.reject(new Error('no_bridge'));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const ok = (v) => { if (!settled){ settled = true; resolve(v); } };
+    const bad = (e) => { if (!settled){ settled = true; reject(e); } };
+    const norm = (r) => {
+      if (r == null) return null;
+      if (typeof r === 'string') return { errno: 0, stdout: r, stderr: '' };
+      if (typeof r === 'object'){
+        const errno = Number(r.errno != null ? r.errno : (r.code != null ? r.code : 0));
+        return { errno: Number.isFinite(errno) ? errno : 0,
+                 stdout: r.stdout != null ? r.stdout : (r.out != null ? r.out : ''),
+                 stderr: r.stderr != null ? r.stderr : (r.msg != null ? r.msg : '') };
+      }
+      return { errno: 0, stdout: String(r), stderr: '' };
+    };
+    let ret;
+    try {
+      const cb = '__qqcb' + Math.random().toString(36).slice(2);
+      window[cb] = (errno, stdout, stderr) => { try { delete window[cb]; } catch (e) {} ok(norm({ errno, stdout, stderr })); };
+      ret = b.exec(cmd, '{}', cb);
+    } catch (e1){
+      try { ret = b.exec(cmd); } catch (e2){ bad(e2); return; }
+    }
+    if (ret && typeof ret.then === 'function'){
+      ret.then((r) => { const n = norm(r); if (n) ok(n); },
+               (e) => bad(e instanceof Error ? e : new Error(String(e))));
+    } else if (ret !== undefined && ret !== null){
+      const n = norm(ret);
+      if (n) ok(n);
+    }
+    setTimeout(() => { if (!settled) bad(new Error('timeout')); }, 20000);
+  });
+}
+
+const toast = (m) => { try { (window.ksu && window.ksu.toast) ? window.ksu.toast(m) : null; } catch (e) {} };
+const parseJson = (t) => { try { return JSON.parse(t); } catch (e) { return null; } };
+async function call(cmd){
+  const r = await bridgeCall(cmd);
+  if (r.errno !== 0){
+    const e = parseJson(r.stdout) || {};
+    const detail = (e.error || ('exit_' + r.errno));
+    throw new Error(detail + (r.stderr ? (' | ' + String(r.stderr).slice(0, 120)) : ''));
+  }
+  return r.stdout;
+}
+
+// 诊断用：跑一条命令并回显原始结果，便于判断是桥断了还是命令失败
+async function selfCheck(){
+  const out = [];
+  let bridge = getBridge();
+  if (!bridge){
+    try { bridge = await waitForBridge(3000); out.push('bridge: 等待后出现'); }
+    catch (e){ out.push('bridge: 8 秒内没有出现 ksu/kernelsu 对象'); }
+  } else {
+    out.push('bridge: ksu 对象存在');
+  }
+  if (bridge){
+    out.push('exec: ' + typeof bridge.exec + ' / 形参 ' + (bridge.exec.length));
+    out.push('keys: ' + Object.keys(bridge).join(','));
+  }
+  try {
+    const r = await bridgeCall(HELPER + ' stack-status');
+    out.push('errno: ' + r.errno);
+    out.push('stdout: ' + String(r.stdout).slice(0, 160));
+    if (r.stderr) out.push('stderr: ' + String(r.stderr).slice(0, 160));
+  } catch (e){
+    out.push('调用失败: ' + ((e && e.message) || e));
+  }
+  return out.join('\n');
+}
+function toB64(text){
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+const ICONS = {
+  openqq:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5.6" cy="12" r="2.1"/><circle cx="18.4" cy="12" r="2.1"/><path d="M7.7 12h8.6" stroke-linecap="round"/><path d="M12 4.6v3M12 16.4v3" stroke-linecap="round"/></svg>',
+  qq:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.4 11.8c0 4-3.7 7.2-8.4 7.2-.9 0-1.8-.1-2.6-.3l-3.8 1.3 1.2-3.1c-1.4-1.3-2.2-3-2.2-5.1 0-4 3.7-7.2 8.4-7.2s7.4 3.2 7.4 7.2z" stroke-linejoin="round"/><path d="M8.7 11.6h.01M12 11.6h.01M15.3 11.6h.01" stroke-linecap="round"/></svg>',
+  browser:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M3.6 12h16.8M12 3.5c2.6 2.4 2.6 14.6 0 17M12 3.5c-2.6 2.4-2.6 14.6 0 17" stroke-linecap="round"/></svg>',
+  xvfb:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4.5" width="18" height="12" rx="2.5"/><path d="M9 20h6M12 16.5V20" stroke-linecap="round"/></svg>',
+  astrbot:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2" stroke-linecap="round"/></svg>',
+  model:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5l7.5 4.3v8.4L12 20.5 4.5 16.2V7.8z" stroke-linejoin="round"/><path d="M12 12l7.5-4.2M12 12v8.5M12 12L4.5 7.8" stroke-linejoin="round"/></svg>',
+  plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>',
+  hash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4L7.5 20M16.5 4L15 20M4 9h16M3.5 15h16" stroke-linecap="round"/></svg>',
+  disk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="6" rx="2"/><rect x="3.5" y="13.5" width="17" height="6" rx="2"/><path d="M7 7.5h.01M7 16.5h.01" stroke-linecap="round"/></svg>',
+  eye:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" stroke-linejoin="round"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4l16 16" stroke-linecap="round"/><path d="M9.5 9.6A3 3 0 0 0 12 15c.8 0 1.5-.3 2-.8" stroke-linecap="round"/><path d="M6.3 6.5C4 8 2.5 12 2.5 12S6 18.5 12 18.5c1.6 0 3-.5 4.2-1.2M17.4 15.6c2-1.6 4.1-3.6 4.1-3.6S18 5.5 12 5.5c-.7 0-1.4.1-2 .3" stroke-linecap="round"/></svg>',
+  star:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></svg>',
+  shield:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5l7 3.5v5c0 4.2-2.9 7.3-7 8.5-4.1-1.2-7-4.3-7-8.5v-5z" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  starOff:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z" stroke-linejoin="round"/></svg>'
+};
+
+const COMPONENTS = [
+  { key:'xvfb',    label:'Xvfb',    icon:'xvfb' },
+  { key:'openqq',  label:'OpenQQ',  icon:'openqq' },
+  { key:'qq',      label:'QQ',      icon:'qq' },
+  { key:'astrbot', label:'AstrBot', icon:'astrbot' }
+];
+const PHASE_TEXT = { session_ready:'已就绪', starting:'启动中', waiting_login:'等待登录', offline:'离线' };
+
+let stack = null, openqq = null;
+// 版本从 module.prop 读（qqbridge module-info），不在页面里写死
+let MODULE_VERSION = '–';
+
+function componentRows(st){
+  const c = (st && st.components) || {};
+  const mem = (st && st.mem) || {};
+  return COMPONENTS.map((x) => {
+    const running = c[x.key] === 'running';
+    const badge = running
+      ? '<span class="dot ok"></span>运行中'
+      : (x.optional ? '<span class="dot info"></span>未启用' : '<span class="dot warn"></span>未运行');
+    const used = fmtMem(mem[x.key + '_kb']);
+    return '<div class="row"><div class="ic">' + (ICONS[x.icon] || '') + '</div>' +
+      '<div class="tx"><div class="t">' + x.label + '</div></div>' +
+      '<div class="trail">' + (used === '–' ? '' : '<span class="mem">' + used + '</span>') + badge + '</div></div>';
+  }).join('');
+}
+
+// RSS 之和：<1G 显示 MB，≥1G 显示一位小数的 GB
+function fmtMem(kb){
+  const n = Number(kb) || 0;
+  if (!n) return '–';
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + ' GB' : Math.round(n / 1024) + ' MB';
+}
+
+function renderStack(st, oq){
+  stack = st; openqq = oq;
+  const c = (st && st.components) || {};
+  const ports = (st && st.ports) || {};
+  const upCount = COMPONENTS.filter((x) => c[x.key] === 'running').length;
+  const core = ['xvfb','openqq','qq','astrbot'].filter((k) => c[k] === 'running').length;
+  const tier = $('tier');
+  if (core === 4){ tier.textContent = 'A'; tier.className = 'tier ok'; $('tierTitle').textContent = '全部就绪'; }
+  else if (core > 0){ tier.textContent = String(core); tier.className = 'tier warn'; $('tierTitle').textContent = '部分就绪'; }
+  else { tier.textContent = '0'; tier.className = 'tier warn'; $('tierTitle').textContent = '未运行'; }
+  const envFails = (envState && envState.fails) || 0;
+  $('tierDesc').textContent = core + '/4 组件' + (ports.astrbot_ws ? ' · 6199 已通' : '')
+    + (envFails ? ' · 环境缺 ' + envFails + ' 项' : '');
+
+  const mem = (st && st.mem) || {};
+  $('m-mem').textContent = fmtMem(mem.total_kb);
+  $('m-phase').textContent = (oq && oq.phase) ? (PHASE_TEXT[oq.phase] || oq.phase) : '–';
+  $('m-astrbot').textContent = c.astrbot === 'running' ? (ports.astrbot_ws ? '已连接' : '运行中') : '未运行';
+  $('m-super').textContent = (st && st.supervisor) ? '在守' : '未启动';
+  const needLogin = !(oq && oq.phase === 'session_ready');
+  $('desktopDesc').textContent = needLogin ? 'QQ 未登录，点进来重登' : '看画面、掉线重登';
+  $('sub').textContent = core === 4 ? '全部就绪' : core + '/4 核心组件在跑';
+  $('componentRows').innerHTML = componentRows(st);
+  $('setVersion').textContent = MODULE_VERSION;
+  $('setRootfs').textContent = (st && st.rootfs_configured) ? '已配置' : '未配置';
+  const busy = !!(st && st.supervisor);
+  $('btnStart').disabled = busy;
+  $('btnRestart').disabled = !busy;
+  $('btnStop').disabled = !busy;
+}
+
+const TYPE_LABEL = { openai_chat_completion:'Chat Completions', openai_responses:'Responses' };
+let sources = [], providerMap = {}, editingId = null;
+let provType = 'openai_chat_completion', provEnabled = true, keyVisible = false;
+let models = [], modelFilter = '', modelVendor = '', modelSourceId = '', modelDirty = false;
+
+function providerOf(id){ return providerMap[id] || null; }
+function firstSource(){ return sources[0] || null; }
+
+function renderProviders(){
+  const rows = sources.map((s) => {
+    const p = providerOf(s.id) || {};
+    const on = p.enable !== false;
+    return '<div class="row" data-prov="' + esc(s.id) + '" role="button" tabindex="0">' +
+      '<div class="ic">' + ICONS.astrbot + '</div>' +
+      '<div class="tx"><div class="t">' + esc(s.id) + '</div>' +
+      '<div class="d">' + esc(s.api_base || '未设置 Base URL') + ' · ' + esc(p.model || '未选模型') + '</div></div>' +
+      '<div class="trail"><span class="pill ' + (on ? 'ok' : '') + '">' + (on ? '已启用' : '已停用') + '</span>›</div></div>';
+  }).join('');
+  const add = '<div class="row" id="rowAddProv" role="button" tabindex="0">' +
+    '<div class="ic">' + ICONS.plus + '</div>' +
+    '<div class="tx"><div class="t">添加 Provider</div><div class="d">新建接入</div></div>' +
+    '<div class="trail">›</div></div>';
+  $('providerRows').innerHTML = (rows || '<div class="empty">还没有 Provider</div>') + add;
+
+  const src = firstSource();
+  const p = src ? providerOf(src.id) : null;
+  if (src && p && p.model){
+    $('modelName').textContent = p.model;
+    $('modelMeta').textContent = (src.api_base || '') + (p.enable === false ? ' · 已停用' : '');
+  } else if (src){
+    $('modelName').textContent = '未选择';
+    $('modelMeta').textContent = '点按从 ' + src.id + ' 拉取模型';
+  } else {
+    $('modelName').textContent = '未选择';
+    $('modelMeta').textContent = '先添加一个 Provider';
+  }
+  $('rowModel').setAttribute('aria-disabled', src ? 'false' : 'true');
+}
+
+async function loadProviders(){
+  try {
+    const raw = await call(HELPER + ' provider-status');
+    const d = parseJson(raw) || {};
+    if (d.error) throw new Error(d.error);
+    sources = d.sources || [];
+    providerMap = {};
+    (d.providers || []).forEach((p) => { providerMap[p.source] = p; });
+    $('providerNote').textContent = sources.length ? '' : '没有 Provider';
+  } catch (e){
+    sources = []; providerMap = {};
+    $('providerNote').innerHTML = '<span class="err">读取失败：' + esc(errText(e)) + '</span>';
+  }
+  renderProviders();
+}
+
+function errText(e){
+  const m = (e && e.message) || '';
+  const map = {
+    no_bridge:'当前管理器不支持模块 WebUI',
+    timeout:'模块助手无响应',
+    environment_not_configured:'Linux 环境未配置（scripts/qqbridge.conf 的 rootfs）',
+    jq_missing:'guest 里缺少 jq',
+    config_missing:'AstrBot 配置文件不存在',
+    parse_error:'配置解析失败',
+    model_list_unreachable:'拉不到模型列表（Base URL 或密钥不对？）',
+    source_not_found:'找不到这个 Provider',
+    patch_failed:'写入失败（配置结构异常）',
+    verify_failed:'写入后校验失败，已保留备份',
+    status_missing:'OpenQQ 还没写出状态文件'
+  };
+  return map[m] || (m || '未知错误');
+}
+
+function setProvType(t){
+  provType = t;
+  Array.prototype.forEach.call($('pfType').children, (b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.type === t));
+  });
+}
+function setKeyVisible(v){
+  keyVisible = v;
+  $('pfKey').type = v ? 'text' : 'password';
+  $('pfEye').innerHTML = v ? ICONS.eyeOff : ICONS.eye;
+}
+function setProvEnabled(v){
+  provEnabled = v;
+  $('pfEnable').setAttribute('aria-checked', String(v));
+}
+
+function openProv(id){
+  editingId = id || null;
+  const s = id ? sources.find((x) => x.id === id) : null;
+  const p = id ? providerOf(id) : null;
+  $('provTitle').textContent = s ? 'Provider 详情' : '添加 Provider';
+  $('provSub').textContent = s ? '改动实时生效，不用重启' : '';
+  $('pfId').value = s ? s.id : '';
+  $('pfId').disabled = !!s;
+  $('pfBase').value = s ? (s.api_base || '') : '';
+  $('pfKey').value = '';
+  $('pfKey').placeholder = s && s.key_set ? '留空表示保留已有密钥' : '粘贴 API Key';
+  $('pfKeyState').textContent = s ? (s.key_set ? '已设置（留空保留）' : '未设置') : '未设置';
+  $('pfTimeout').value = s && s.timeout ? s.timeout : 120;
+  setProvType((s && s.type) || 'openai_chat_completion');
+  setProvEnabled(!(p && p.enable === false));
+  setKeyVisible(false);
+  $('provMsg').textContent = '';
+  $('provWrap').classList.add('on');
+  pushOverlay('prov');
+}
+function closeProv(silent){
+  if (!$('provWrap').classList.contains('on')) return;
+  $('provWrap').classList.remove('on');
+  if (!silent) { const i = overlayStack.lastIndexOf('prov'); if (i >= 0) { overlayStack.splice(i,1); try { history.back(); } catch (e) {} } }
+}
+
+async function saveProv(){
+  const id = ($('pfId').value || '').trim();
+  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(id)){ $('provMsg').textContent = '标识只能用字母、数字、下划线、点、短横'; return; }
+  const base = ($('pfBase').value || '').trim();
+  if (!/^https?:\/\/[^\s]+$/.test(base)){ $('provMsg').textContent = 'Base URL 需要以 http:// 或 https:// 开头'; return; }
+  const payload = {
+    id, type: provType, api_base: base,
+    key: ($('pfKey').value || '').trim(),
+    timeout: Number($('pfTimeout').value) || 120,
+    enable: provEnabled
+  };
+  const old = providerOf(id);
+  if (old && old.model) payload.model = old.model;
+  $('provSave').disabled = true;
+  $('provMsg').textContent = '正在写入…';
+  try {
+    const raw = await call(HELPER + ' provider-hot ' + toB64(JSON.stringify(payload)));
+    const d = parseJson(raw) || {};
+    if (d.ok){
+      $('provMsg').textContent = d.hot ? '已保存并实时生效。' : '已保存。需手动重载一次。';
+      toast(d.hot ? '已保存并生效' : '已保存');
+      await loadProviders(); await loadStack();
+      setTimeout(closeProv, 700);
+    } else {
+      $('provMsg').textContent = '保存被拒绝：' + (d.error || 'unknown');
+    }
+  } catch (e){
+    $('provMsg').textContent = '保存失败：' + errText(e);
+  } finally { $('provSave').disabled = false; }
+}
+
+async function testProv(){
+  const id = editingId || ($('pfId').value || '').trim();
+  if (!id){ $('provMsg').textContent = '先保存 Provider 再测试连接'; return; }
+  $('provTest').disabled = true;
+  $('provMsg').textContent = '正在请求 /v1/models …';
+  try {
+    const raw = await call(HELPER + ' provider-models ' + encodeURIComponent(id).replace(/%/g, ''));
+    const d = parseJson(raw) || {};
+    const n = (d.models || []).length;
+    $('provMsg').textContent = n ? ('连接正常，拿到 ' + n + ' 个模型') : '连上了但没返回模型';
+  } catch (e){
+    $('provMsg').textContent = '连接失败：' + errText(e);
+  } finally { $('provTest').disabled = false; }
+}
+
+function ctxText(m){
+  const c = Number(m && m.context) || 0;
+  if (!c) return '';
+  return c >= 1000 ? Math.round(c / 1000) + 'K' : String(c);
+}
+
+function curModelId(){
+  const p = providerOf(modelSourceId || (firstSource() || {}).id);
+  return (p && p.model) || '';
+}
+
+function renderModelCur(){
+  const cur = curModelId();
+  const src = sources.find((x) => x.id === modelSourceId) || firstSource();
+  const box = $('modelCur');
+  if (!cur){
+    box.className = 'curbox';
+    box.innerHTML = '<div class="k">当前生效</div><div class="v">未选择</div>';
+    return;
+  }
+  const m = models.find((x) => x.id === cur);
+  const meta = [src && src.api_base, ctxText(m) ? ctxText(m) + ' 上下文' : ''].filter(Boolean).join(' · ');
+  box.className = 'curbox' + (modelDirty ? ' dirty' : '');
+  box.innerHTML = '<div class="k">' + (modelDirty ? '待重载生效' : '当前生效') + '</div>' +
+    '<div class="v">' + esc((m && (m.name || m.id)) || cur) + '</div>' +
+    '<div class="d">' + esc(cur) + (meta ? ' · ' + esc(meta) : '') + '</div>';
+}
+
+function renderVendors(){
+  const box = $('modelVendors');
+  if (!models.length){ box.innerHTML = ''; return; }
+  const seen = [];
+  models.forEach((m) => { const v = m.vendor || '其他'; if (seen.indexOf(v) < 0) seen.push(v); });
+  const chips = ['<button class="chip' + (modelVendor === '' ? ' on' : '') + '" data-vendor="">全部 ' + models.length + '</button>'];
+  seen.forEach((v) => {
+    const n = models.filter((m) => (m.vendor || '其他') === v).length;
+    chips.push('<button class="chip' + (modelVendor === v ? ' on' : '') + '" data-vendor="' + esc(v) + '">' +
+      esc(v) + ' ' + n + '</button>');
+  });
+  box.innerHTML = chips.join('');
+}
+
+function renderModels(){
+  // 注意顺序：cur 必须在 sort 之前算好。
+  // 之前是先写 sort 回调、后声明 curModel，回调里访问未初始化的 const 直接 TDZ 抛错，
+  // 整个列表渲染中断 —— 表现就是"模型界面点不开/一直是空的"。
+  const cur = curModelId();
+  const q = modelFilter.trim().toLowerCase();
+  const list = models.filter((m) => {
+    if (modelVendor && (m.vendor || '其他') !== modelVendor) return false;
+    if (!q) return true;
+    return (String(m.id) + ' ' + String(m.name) + ' ' + String(m.vendor)).toLowerCase().indexOf(q) >= 0;
+  }).sort((a, b) => (a.id === cur ? -1 : (b.id === cur ? 1 : 0)));
+
+  if (!list.length){
+    $('modelList').innerHTML = '<div class="empty">' +
+      (models.length ? '没有匹配的模型' : '没有拿到模型') + '</div>';
+    renderModelCur();
+    return;
+  }
+  $('modelList').innerHTML = list.map((m) => {
+    const on = m.id === cur;
+    const ctx = ctxText(m);
+    const meta = [m.vendor, ctx ? ctx + ' 上下文' : ''].filter(Boolean).join(' · ');
+    return '<div class="mrow row' + (on ? ' on' : '') + '" data-model="' + esc(m.id) + '" role="button" tabindex="0">' +
+      '<div class="tx"><div class="t">' + esc(m.name || m.id) + '</div>' +
+      '<div class="d">' + esc(m.id) + (meta ? ' · ' + esc(meta) : '') + '</div></div>' +
+      '<div class="trail">' + (m.reasoning ? '<span class="pill info">思考</span>' : '') +
+      (on ? '<span class="pill ok">当前</span>' : '') + '</div></div>';
+  }).join('');
+  renderModelCur();
+}
+
+function setModelFoot(){
+  $('modelRestart').disabled = !modelDirty;
+  $('modelNote').textContent = modelDirty ? '已写入，等重载' : '切换即热生效，不用重启';
+}
+
+async function openModels(){
+  const src = firstSource();
+  if (!src){ toast('先添加 Provider'); return; }
+  modelSourceId = src.id;
+  modelFilter = '';
+  modelVendor = '';
+  $('modelSearch').value = '';
+  $('modelSub').textContent = '来源 ' + src.id;
+  $('modelVendors').innerHTML = '';
+  $('modelList').innerHTML = '<div class="empty">拉取中…</div>';
+  renderModelCur();
+  setModelFoot();
+  $('modelWrap').classList.add('on');
+  pushOverlay('model');
+  await reloadModels();
+}
+
+async function reloadModels(){
+  const src = firstSource();
+  if (!src) return;
+  $('modelList').innerHTML = '<div class="empty">拉取中…</div>';
+  try {
+    const raw = await call(HELPER + ' provider-models ' + modelSourceId);
+    const d = parseJson(raw) || {};
+    if (d.error) throw new Error(d.error);
+    models = d.models || [];
+    renderVendors();
+    renderModels();
+  } catch (e){
+    models = [];
+    $('modelVendors').innerHTML = '';
+    $('modelList').innerHTML = '<div class="empty err">拉取失败：' + esc(errText(e)) +
+      '<br><a id="modelRetry" role="button" style="color:var(--accent);font-weight:600">重试</a></div>';
+    const r = $('modelRetry');
+    if (r) r.addEventListener('click', reloadModels);
+  }
+}
+
+function closeModels(silent){
+  if (!$('modelWrap').classList.contains('on')) return;
+  $('modelWrap').classList.remove('on');
+  if (!silent) { const i = overlayStack.lastIndexOf('model'); if (i >= 0) { overlayStack.splice(i,1); try { history.back(); } catch (e) {} } }
+}
+
+// 改模型走 provider-hot：写盘后由面板 API 原地重建 provider 实例，
+// 不再重启 AstrBot（QQ / OpenQQ 全程不受影响，也不会有几秒不回话）。
+async function pickModel(id){
+  if (!modelSourceId || !id) return;
+  if (id === curModelId()){ toast('已经是这个模型了'); return; }
+  const btn = $('modelRestart');
+  btn.disabled = true;
+  btn.textContent = '正在切换…';
+  try {
+    const raw = await call(HELPER + ' provider-hot ' + toB64(JSON.stringify({ id: modelSourceId, model: id })));
+    const d = parseJson(raw) || {};
+    if (!d.ok){ toast('设置失败：' + (d.error || 'unknown')); return; }
+
+    if (providerMap[modelSourceId]) providerMap[modelSourceId].model = id;
+    modelDirty = !d.hot;              // 热加载成功就不再提示重启
+    renderModels();
+    renderProviders();
+    setModelFoot();
+
+    if (d.hot){
+      renderModelCur();
+      toast('已切换（热加载，不用重启）：' + id);
+    } else {
+      toast('已保存，需手动重载一次');
+      btn.textContent = '手动重载大脑';
+      btn.disabled = false;
+    }
+    await loadProviders();
+    await loadStack();
+  } catch (e){ toast('设置失败：' + errText(e)); }
+  finally {
+    if (!modelDirty){ btn.disabled = true; }
+    if (btn.textContent === '正在切换…'){ btn.textContent = '手动重载大脑'; }
+  }
+}
+
+const GRADS = [['#F0A24B','#8A5A2B'],['#8E7BEF','#4B3E8F'],['#5B9CF0','#2B4F8A'],['#4FC3A1','#22705C'],
+  ['#E879B0','#8A3560'],['#7C8CF0','#333C80'],['#E8B04B','#8A6320'],['#67C4E8','#25687F']];
+function gradFor(name){
+  let h = 0;
+  for (let i = 0; i < String(name).length; i++) h = (h * 31 + String(name).charCodeAt(i)) >>> 0;
+  const g = GRADS[h % GRADS.length];
+  return 'linear-gradient(160deg,' + g[0] + ',' + g[1] + ')';
+}
+let personas = [], activeId = '', editingPersona = null;
+let abPersona = null;
+async function loadAbPersona(){
+  try {
+    const d = parseJson(await call(HELPER + ' astrbot-persona')) || {};
+    abPersona = d;
+    if (d.exists){
+      $('abPersonaId').textContent = d.persona_id + ' · ' + d.chars + ' 字节';
+      $('abPersonaAva').textContent = (d.persona_id || '?').slice(0, 1).toUpperCase();
+      const flat = String(d.prompt || '').replace(/\s+/g, ' ').trim();
+      $('abPersonaDesc').textContent = flat.slice(0, 42) + (flat.length > 42 ? '…' : '');
+    } else {
+      $('abPersonaId').textContent = '还没有人格记录';
+      $('abPersonaDesc').textContent = '写入一张角色卡即可创建';
+      abPersona = null;
+    }
+  } catch (e){
+    $('abPersonaId').textContent = '读取失败';
+    $('abPersonaDesc').textContent = errText(e);
+  }
+}
+
+async function applyCurrentPersona(){
+  const prompt = (($('pfPrompt').value || '').trim()) || '';
+  if (!prompt){ $('pfApplyMsg').textContent = '人格设定是空的，写进去没有意义'; return; }
+  const name = ($('pfName').value || '').trim();
+  const text = name ? ('你叫' + name + '。\n' + prompt) : prompt;
+  $('pfApply').disabled = true;
+  $('pfRestartRow').style.display = 'none';
+  try {
+    // 导入或新建时还没有角色卡：先保存，避免"点了没反应"
+    if (!editingPersona){
+      $('pfApplyMsg').textContent = '先保存角色卡…';
+      await persistPersona();
+      await loadPersonas();
+    }
+    $('pfApplyMsg').textContent = '正在热加载…';
+    const d = parseJson(await call(HELPER + ' persona-hot ' + toB64(text))) || {};
+    if (d.ok){
+      if (d.hot){
+        $('pfApplyMsg').textContent = '已生效（热加载，不用重启）';
+        toast('已生效：' + (d.chars || 0) + ' 字');
+      } else {
+        $('pfApplyMsg').textContent = '已写入，但面板没开，需要重启一次才生效。';
+        $('pfRestartRow').style.display = '';
+        toast('已写入，点「重启生效」应用');
+      }
+      await loadAbPersona();
+    } else {
+      $('pfApplyMsg').textContent = '写入失败：' + (d.error || '未通过校验');
+    }
+  } catch (e){
+    $('pfApplyMsg').textContent = '写入失败：' + errText(e);
+  } finally { $('pfApply').disabled = false; }
+}
+
+async function restartAstrbot(){
+  try {
+    const d = parseJson(await call(HELPER + ' astrbot-restart')) || {};
+    if (d.ok){ toast('已请求重启，约 30 秒回来'); setTimeout(loadStack, 30000); }
+    else toast('重启失败：' + (d.error || 'unknown'));
+  } catch (e){ toast('重启失败：' + errText(e)); }
+}
+
+function renderPersonas(){
+  const q = ($('search').value || '').trim().toLowerCase();
+  const list = personas.filter((p) => !q ||
+    (p.name || '').toLowerCase().includes(q) || (p.tags || '').toLowerCase().includes(q));
+
+  // 当前生效的排最前
+  list.sort((x, y) => (x.id === activeId ? -1 : 0) - (y.id === activeId ? -1 : 0));
+  $('personaCount').textContent = '角色卡 · ' + personas.length;
+
+  if (!list.length){
+    $('personaGrid').innerHTML = '<div class="empty"><div class="big">☺</div>' +
+      (personas.length ? '没有匹配的角色卡' : '还没有角色卡<br><span style="font-size:12.5px">点右上角 + 导入</span>') +
+      '</div>';
+    return;
+  }
+  $('personaGrid').innerHTML = list.map((p) => {
+    const tags = (p.tags || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 3)
+      .map((t) => '<span>' + esc(t) + '</span>').join('');
+    const sub = p.chars ? (p.chars + ' 字') : '未填写内容';
+    return '<div class="pitem' + (p.id === activeId ? ' active' : '') + '" data-id="' + esc(p.id) + '">' +
+      '<div class="ava" style="background:' + gradFor(p.name || '') + '">' + esc((p.name || '?').slice(0, 1)) + '</div>' +
+      '<div class="body">' +
+        '<div class="nm"><span class="txt">' + esc(p.name || '未命名') + '</span>' +
+          (p.id === activeId ? '<span class="cur">当前</span>' : '') + '</div>' +
+        '<div class="sub">' + esc(sub) + '</div>' +
+        (tags ? '<div class="tags">' + tags + '</div>' : '') +
+      '</div>' +
+      '<button class="star' + (p.favorite ? ' on' : '') + '" data-fav="' + esc(p.id) + '" aria-label="收藏">' +
+        (p.favorite ? ICONS.star : ICONS.starOff) + '</button>' +
+      '<button class="del" data-del="' + esc(p.id) + '" aria-label="删除角色卡">×</button>' +
+    '</div>';
+  }).join('');
+}
+
+async function loadPersonas(){
+  try {
+    const raw = await call(HELPER + ' personas-list');
+    const d = parseJson(raw) || {};
+    personas = (d.personas || []).map((p) => ({ id:p.id, name:p.name || '', tags:p.tags || '', favorite:!!p.favorite, chars:p.chars || 0 }));
+    activeId = d.active || '';
+  } catch (e){ personas = []; activeId = ''; }
+  renderPersonas();
+}
+
+function renderPromptPreview(){
+  const t = $('pfPrompt').value || '';
+  $('pfMeta').textContent = t.trim() ? (t.length + ' 字') : '';
+}
+
+function openPersona(id){
+  editingPersona = id || null;
+  const p = personas.find((x) => x.id === id);
+  $('sheetTitle').textContent = p ? '编辑角色' : '新建角色';
+  $('pfName').value = p ? p.name : '';
+  $('pfTags').value = p ? p.tags : '';
+  $('pfPrompt').value = '';
+  $('pfMeta').textContent = p ? (p.chars + ' 字节') : '';
+  $('pfDelete').style.display = p ? '' : 'none';
+  $('pfActivate').style.display = p ? '' : 'none';
+  $('pfRestartRow').style.display = 'none';
+  $('pfApplyMsg').textContent = '';
+  renderPromptPreview();
+  $('sheetWrap').classList.add('on');
+  pushOverlay('persona');
+  if (p){
+    call(HELPER + ' persona-prompt ' + p.id).then((txt) => { $('pfPrompt').value = txt || ''; }).catch(() => {});
+  }
+}
+function closePersona(silent){
+  if (!$('sheetWrap').classList.contains('on')) return;
+  $('sheetWrap').classList.remove('on');
+  if (!silent) { const i = overlayStack.lastIndexOf('persona'); if (i >= 0) { overlayStack.splice(i,1); try { history.back(); } catch (e) {} } }
+}
+function newId(){
+  let s = '';
+  const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  for (let i = 0; i < 8; i++) s += abc[Math.floor(Math.random() * abc.length)];
+  return 'p_' + s;
+}
+async function persistPersona(){   // 保存角色卡，返回 id（新建时同时把编辑态切到它）
+  const name = ($('pfName').value || '').trim() || '未命名';
+  const tags = ($('pfTags').value || '').trim();
+  const prompt = $('pfPrompt').value || '';
+  const id = editingPersona || newId();
+  await call(HELPER + ' persona-save ' + id + ' ' + toB64(name) + ' ' + toB64(tags) + ' ' + toB64(prompt));
+  editingPersona = id;
+  return id;
+}
+
+async function savePersona(){
+  $('pfSaveBtn').disabled = true;
+  try {
+    await persistPersona();
+    toast('已保存'); closePersona(); await loadPersonas();
+  } catch (e){ toast('保存被拒绝：' + errText(e)); }
+  finally { $('pfSaveBtn').disabled = false; }
+}
+
+let logSource = 'stack';
+async function loadVnc(){
+  try {
+    const d = parseJson(await call(HELPER + ' vnc-status')) || {};
+    $('desktopTitle').textContent = 'QQ 桌面';
+  } catch (e){ /* 忽略：不影响主流程 */ }
+  // 桌面尺寸是按这台手机自动算的（stack-status 里的 desk 字段），只做展示
+  try {
+    const st = parseJson(await call(HELPER + ' stack-status')) || {};
+    if (st.desk){
+      $('desktopNote').textContent = '桌面 ' + st.desk;
+    }
+  } catch (e){ /* 忽略 */ }
+}
+
+let logOn = true;
+
+async function loadLogState(){
+  try {
+    const d = parseJson(await call(HELPER + ' log-status')) || {};
+    logOn = d.logging !== false;
+    $('swLog').setAttribute('aria-checked', String(logOn));
+    $('logModeDesc').textContent = logOn ? '正在记录' : '已关闭，不再写日志文件';
+    const kb = Math.round((d.bytes || 0) / 1024);
+    $('logSizeDesc').textContent = '当前占用 ' + (kb > 1024 ? (kb/1024).toFixed(1) + ' MB' : kb + ' KB');
+    if (!logOn){
+      $('logBox').textContent = '日志已关闭。需要排查时把上面的开关打开。';
+    }
+  } catch (e){ /* 忽略 */ }
+}
+
+async function toggleLog(){
+  const next = !logOn;
+  $('swLog').setAttribute('aria-checked', String(next));
+  try {
+    const d = parseJson(await call(HELPER + ' log-mode ' + (next ? '1' : '0'))) || {};
+    if (!d.ok) throw new Error(d.error || 'unknown');
+    logOn = next;
+    toast(next ? '已开始记录日志' : '已停止记录日志');
+    loadLogState();
+    if (!next) $('logBox').textContent = '日志已关闭。需要排查时把上面的开关打开。';
+  } catch (e){
+    $('swLog').setAttribute('aria-checked', String(logOn));
+    toast('切换失败：' + errText(e));
+  }
+}
+
+async function cleanLogs(){
+  $('logSizeDesc').textContent = '正在清理…';
+  try {
+    const d = parseJson(await call(HELPER + ' logs-clean')) || {};
+    if (!d.ok) throw new Error(d.error || 'unknown');
+    const kb = Math.round((d.bytes || 0) / 1024);
+    toast('已删除 ' + (d.removed || 0) + ' 个文件，释放 ' + kb + ' KB');
+    $('logBox').textContent = '（日志已清空）';
+    await loadLogState();
+  } catch (e){
+    $('logSizeDesc').textContent = '清理失败：' + errText(e);
+  }
+}
+
+async function loadLog(){
+  $('logBox').textContent = '读取中…';
+  try {
+    const txt = await call(HELPER + ' log-tail ' + logSource);
+    $('logBox').textContent = (txt || '').trim() || '（空）';
+    $('logBox').scrollTop = $('logBox').scrollHeight;
+  } catch (e){
+    $('logBox').textContent = '读取失败：' + errText(e);
+  }
+}
+
+async function loadStack(){
+  const svg = $('refresh').querySelector('svg');
+  if (svg) svg.classList.add('spin');
+  let st = null, oq = null;
+  try {
+    st = parseJson(await call(HELPER + ' stack-status'));
+    if (!st || st.error) throw new Error((st && st.error) || 'stack_status');
+  } catch (e){ st = null; window.__lastErr = (e && e.message) || String(e); }
+  try {
+    oq = parseJson(await call(HELPER + ' openqq-status'));
+    if (oq && oq.error) oq = null;
+  } catch (e){ oq = null; }
+  if (!st){
+    $('tier').textContent = '!'; $('tier').className = 'tier warn';
+    $('tierTitle').textContent = '读不到状态';
+    const why = (window.__lastErr && window.__lastErr !== 'no_bridge')
+      ? ('原因：' + window.__lastErr)
+      : '这个面板要 KernelSU / APatch 的模块 WebUI；Magisk 只能用命令行（qqbridge / setup.sh）。';
+    $('tierDesc').textContent = why;
+    $('sub').textContent = '助手不可用';
+    $('componentRows').innerHTML = '<div class="empty">没有可显示的数据</div>';
+  } else {
+    renderStack(st, oq);
+  }
+  if (svg) svg.classList.remove('spin');
+}
+
+$('refresh').addEventListener('click', () => {
+  loadStack();
+  if ($('v-access').classList.contains('on')) loadProviders();
+
+});
+
+document.querySelectorAll('nav.tabs button').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('nav.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    document.querySelectorAll('.view').forEach((v) => v.classList.remove('on'));
+    $('v-' + b.dataset.view).classList.add('on');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (b.dataset.view === 'access') loadProviders();
+    if (b.dataset.view === 'personas'){ loadPersonas(); loadAbPersona(); }
+    if (b.dataset.view === 'diag'){ loadLog(); loadLogState(); }
+    if (b.dataset.view === 'env') loadEnv();
+  });
+});
+
+[['btnStart','stack-up','启动'],['btnRestart','stack-restart','重启'],['btnStop','stack-down','停止']].forEach((t) => {
+  $(t[0]).addEventListener('click', async () => {
+    try {
+      await call(HELPER + ' ' + t[1]);
+      toast(t[2] + '已提交，稍等刷新');
+      setTimeout(loadStack, 4000);
+      setTimeout(loadStack, 12000);
+    } catch (e){ toast(t[2] + '失败：' + errText(e)); }
+  });
+});
+
+$('providerRows').addEventListener('click', (ev) => {
+  if (ev.target.closest('#rowAddProv')){ openProv(null); return; }
+  const row = ev.target.closest('[data-prov]');
+  if (row) openProv(row.dataset.prov);
+});
+$('rowModel').addEventListener('click', () => { if (firstSource()) openModels(); else toast('先添加 Provider'); });
+$('modelSearch').addEventListener('input', (e) => { modelFilter = e.target.value || ''; renderModels(); });
+$('modelVendors').addEventListener('click', (e) => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  modelVendor = b.getAttribute('data-vendor') || '';
+  renderVendors();
+  renderModels();
+});
+$('provDim').addEventListener('click', closeProv);
+$('modelDim').addEventListener('click', closeModels);
+$('modelRestart').addEventListener('click', async () => {
+  $('modelRestart').disabled = true;
+  $('modelRestart').textContent = '正在重载…';
+  await restartAstrbot();
+  modelDirty = false;
+  $('modelRestart').textContent = '手动重启 AstrBot';
+  renderModelCur();
+  setModelFoot();
+});
+$('pfType').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-type]');
+  if (b) setProvType(b.dataset.type);
+});
+$('pfEnable').addEventListener('click', () => setProvEnabled(!provEnabled));
+$('pfEye').addEventListener('click', () => setKeyVisible(!keyVisible));
+$('provTest').addEventListener('click', testProv);
+$('provSave').addEventListener('click', saveProv);
+$('modelSearch').addEventListener('input', (ev) => { modelFilter = ev.target.value || ''; renderModels(); });
+$('modelList').addEventListener('click', (ev) => {
+  const row = ev.target.closest('[data-model]');
+  if (row) pickModel(row.dataset.model);
+});
+
+$('personaGrid').addEventListener('click', async (ev) => {
+  const del = ev.target.closest('[data-del]');
+  if (del){
+    const id = del.dataset.del;
+    if (del.dataset.armed !== '1'){
+      del.dataset.armed = '1'; del.classList.add('armed'); del.textContent = '✓';
+      setTimeout(() => {
+        if (del.isConnected){ del.dataset.armed = ''; del.classList.remove('armed'); del.textContent = '×'; }
+      }, 4000);
+      toast('再点一次删除');
+      return;
+    }
+    try {
+      await call(HELPER + ' persona-delete ' + id);
+      toast('已删除'); closePersona(); await loadPersonas(); await loadAbPersona();
+    } catch (e){ toast('删除失败：' + errText(e)); }
+    return;
+  }
+  const fav = ev.target.closest('[data-fav]');
+  if (fav){
+    const id = fav.dataset.fav;
+    const p = personas.find((x) => x.id === id);
+    if (!p) return;
+    try { await call(HELPER + ' persona-fav ' + id + ' ' + (p.favorite ? '0' : '1')); await loadPersonas(); }
+    catch (e){ toast('操作失败'); }
+    return;
+  }
+  const card = ev.target.closest('.pitem');
+  if (card && card.dataset.id) openPersona(card.dataset.id);
+});
+$('search').addEventListener('input', renderPersonas);
+$('sheetDim').addEventListener('click', closePersona);
+$('pfSaveBtn').addEventListener('click', savePersona);
+$('pfPrompt').addEventListener('input', renderPromptPreview);
+$('pfActivate').addEventListener('click', async () => {
+  if (!editingPersona){ toast('先保存这张卡'); return; }
+  const id = editingPersona;
+  try {
+    await call(HELPER + ' persona-activate ' + id);
+    const prompt = await call(HELPER + ' persona-prompt ' + id);
+    const p = personas.find((x) => x.id === id);
+    const text = (p && p.name ? ('你叫' + p.name + '。\n') : '') + (prompt || '');
+    const r = parseJson(await call(HELPER + ' persona-hot ' + toB64(text))) || {};
+    if (!r.ok) throw new Error(r.error || 'write_failed');
+    if (!r.hot) await restartAstrbot();
+    closePersona(); await loadPersonas(); await loadAbPersona();
+    toast(r.hot ? '已应用为当前人格（热加载）' : '已应用，需手动重载');
+  } catch (e){ toast('应用失败：' + errText(e)); }
+});
+$('pfDelete').addEventListener('click', async () => {
+  if (!editingPersona) return;
+  try { await call(HELPER + ' persona-delete ' + editingPersona); closePersona(); await loadPersonas(); }
+  catch (e){ toast('删除失败'); }
+});
+$('rowImport').addEventListener('click', () => $('importFile').click());
+// 把各种角色卡格式归一成 {name, tags, prompt}
+// 支持：chara_card_v3 / chara_card_v2（SillyTavern 标准，字段在 data 下）、v1、像素酒馆导出、自定义简版
+function parseCharacterCard(obj){
+  if (!obj || typeof obj !== 'object') return null;
+  const d = (obj.data && typeof obj.data === 'object') ? obj.data : obj;
+  const spec = String(obj.spec || '').toLowerCase();
+  const isTavern = spec.startsWith('chara_card') || !!obj.data;
+
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  const name = str(d.name) || str(obj.name) || str(obj.角色名) || '';
+  let tags = d.tags || obj.tags || '';
+  tags = Array.isArray(tags) ? tags.join(',') : String(tags || '');
+
+  if (isTavern) {
+    // SillyTavern 卡：把各字段拼成一段可读的人格设定
+    const parts = [];
+    const desc = str(d.description);
+    const pers = str(d.personality);
+    const scen = str(d.scenario);
+    const sys  = str(d.system_prompt);
+    const post = str(d.post_history_instructions);
+    if (desc) parts.push('【角色设定】\n' + desc);
+    if (pers) parts.push('【性格】\n' + pers);
+    if (scen) parts.push('【场景】\n' + scen);
+    if (sys)  parts.push('【扮演要求】\n' + sys);
+    if (post) parts.push('【对话规则】\n' + post);
+    const fm = str(d.first_mes);
+    if (fm) parts.push('【开场白】\n' + fm);
+    const ex = str(d.mes_example);
+    if (ex) parts.push('【对话示例】\n' + ex);
+    // 世界书：只取条目文本，避免把 JSON 结构塞进提示词
+    const book = d.character_book;
+    if (book && Array.isArray(book.entries)) {
+      const lines = book.entries
+        .map((e) => str(e && (e.content || e.text)))
+        .filter(Boolean);
+      if (lines.length) parts.push('【背景设定】\n' + lines.join('\n'));
+    }
+    return { name, tags, prompt: parts.join('\n\n'), format: spec || 'chara_card' };
+  }
+
+  // 简版 / 自定义
+  const prompt = str(obj.prompt) || str(obj.persona) || str(obj.设定) || str(obj.system_prompt) || '';
+  return { name, tags, prompt, format: 'simple' };
+}
+
+$('importFile').addEventListener('change', (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const text = String(reader.result || '');
+    const fallbackName = (file.name || '').replace(/\.(json|txt)$/i, '').slice(0, 20);
+    let card = null;
+    try { card = parseCharacterCard(JSON.parse(text)); } catch (e){ card = null; }
+    if (!card && text.trim()) card = { name: fallbackName, tags: '', prompt: text.slice(0, 8000), format: '纯文本' };
+    if (!card || !(card.name || card.prompt)){
+      toast('文件里没找到角色内容'); ev.target.value = ''; return;
+    }
+    const d = {
+      name: (card.name || '').slice(0, 20) || fallbackName || '未命名',
+      tags: (card.tags || '').slice(0, 40),
+      prompt: (card.prompt || '').slice(0, 8000)
+    };
+    // 每次导入都回到这个界面：先看清楚刷的是什么、可以直接改，是否写入由用户点按钮决定
+    openPersona(null);
+    $('sheetTitle').textContent = '导入角色卡';
+    $('pfName').value = d.name;
+    $('pfTags').value = d.tags;
+    $('pfPrompt').value = d.prompt;
+    renderPromptPreview();
+    $('pfApplyMsg').textContent = '已识别 ' + d.prompt.length + ' 字 · 下面可直接修改，点「写入并生效」才会应用。';
+    $('pfRestartRow').style.display = 'none';
+    ev.target.value = '';
+  };
+  reader.readAsText(file);
+});
+$('logSeg').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-log]');
+  if (!b) return;
+  logSource = b.dataset.log;
+  Array.prototype.forEach.call($('logSeg').children, (x) => x.setAttribute('aria-pressed', String(x === b)));
+  loadLog();
+});
+$('logRefresh').addEventListener('click', loadLog);
+$('swLog').addEventListener('click', toggleLog);
+$('rowCleanLogs').addEventListener('click', cleanLogs);
+$('btnSelfCheck').addEventListener('click', async () => {
+  $('logBox').textContent = '正在自检…';
+  $('logBox').textContent = await selfCheck();
+});
+$('pfApply').addEventListener('click', applyCurrentPersona);
+$('pfRestart').addEventListener('click', async () => {
+  $('pfRestartRow').style.display = 'none';
+  $('pfApplyMsg').textContent = '已请求重载…';
+  await restartAstrbot();
+});
+$('rowAbPersona').addEventListener('click', () => {
+  if (!abPersona || !abPersona.exists){ toast('还没有人格记录'); return; }
+  openPersona(null);
+  $('sheetTitle').textContent = '当前生效的人格';
+  $('pfPrompt').value = abPersona.prompt || '';
+  renderPromptPreview();
+  $('pfDelete').style.display = 'none';
+});
+$('rowAbRestart').addEventListener('click', restartAstrbot);
+const DESK_URL = 'http://127.0.0.1:6080/';
+// 'fit' 整块缩放（全图可见，可能有黑边）；'clip' 1:1 + 可拖动（铺满、字大，看局部）
+function deskLoad(){
+  // 加时间戳：重连时 WebView 会复用缓存页面，不刷新就还是旧那场连接
+  $('deskFrame').src = DESK_URL + '?scale=true&resize=off&t=' + Date.now();
+}
+let deskLand = false;
+function openDesk(){
+  $('deskWrap').classList.add('on');
+  $('deskRotate').textContent = deskLand ? '竖屏' : '横屏';
+  deskLoad();
+  pushOverlay('desk');
+}
+// 横屏：手机现在是竖屏锁定（accelerometer_rotation=0），这里只改 user_rotation；
+// 关桌面时 desk-restore 还原。标记写在我们这边，用户自己锁的横屏不会被扳回来。
+async function toggleDeskRotate(){
+  const land = !deskLand;
+  try {
+    const d = parseJson(await call(HELPER + ' desk-rotate ' + (land ? 'land' : 'port'))) || {};
+    if (!d.ok) throw new Error(d.error || 'unknown');
+    deskLand = land;
+    $('deskRotate').textContent = land ? '竖屏' : '横屏';
+    toast(land ? '已横屏' : '已竖屏');
+    // 转完重连一次：WebView 里 iframe 尺寸变了，noVNC 的缩放要重新算
+    setTimeout(() => { if ($('deskWrap').classList.contains('on')) deskLoad(); }, 600);
+  } catch (e){ toast('切换失败：' + errText(e)); }
+}
+function closeDesk(silent){
+  const w = $('deskWrap');
+  if (!w.classList.contains('on')) return;
+  w.classList.remove('on');
+  $('deskFrame').src = 'about:blank';
+  // 还原不受 silent 影响：按返回键关掉桌面层时同样要把手机转回竖屏
+  if (deskLand){
+    deskLand = false;
+    $('deskRotate').textContent = '横屏';
+    call(HELPER + ' desk-restore').catch(() => {});
+  }
+  if (!silent){
+    const i = overlayStack.lastIndexOf('desk');
+    if (i >= 0){ overlayStack.splice(i,1); try { history.back(); } catch (e) {} }
+  }
+}
+async function prepareDesk(){
+  const d = parseJson(await call(HELPER + ' vnc-open')) || {};
+  if (!d.ok) throw new Error(d.error || 'unknown');
+  return d;
+}
+
+async function openDeskInBrowser(){
+  const d = parseJson(await call(HELPER + ' vnc-browser')) || {};
+  if (!d.ok) throw new Error(d.error || 'unknown');
+}
+
+$('rowDesktop').addEventListener('click', async () => {
+  toast('正在准备桌面…');
+  try { await prepareDesk(); openDesk(); }
+  catch (e){ toast('打开失败：' + errText(e)); }
+});
+$('deskClose').addEventListener('click', () => closeDesk(false));
+$('deskRotate').addEventListener('click', toggleDeskRotate);
+$('deskReload').addEventListener('click', () => { deskLoad(); toast('正在重连'); });
+$('deskBrowser').addEventListener('click', async () => {
+  try { await openDeskInBrowser(); toast('已在浏览器打开'); }
+  catch (e){ toast('打开失败：' + errText(e)); }
+});
+
+const AB_DEFAULT_URL = 'http://127.0.0.1:6185/';
+let abUrl = AB_DEFAULT_URL;
+function abLoad(){ $('abFrame').src = abUrl + (abUrl.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now(); }
+function openAbDash(){ $('abWrap').classList.add('on'); abLoad(); pushOverlay('abdash'); }
+function closeAbDash(silent){
+  const w = $('abWrap');
+  if (!w.classList.contains('on')) return;
+  w.classList.remove('on');
+  $('abFrame').src = 'about:blank';
+  if (!silent){
+    const i = overlayStack.lastIndexOf('abdash');
+    if (i >= 0){ overlayStack.splice(i, 1); try { history.back(); } catch (e) {} }
+  }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function prepareAbDash(){
+  const d = parseJson(await call(HELPER + ' astrbot-dashboard')) || {};
+  if (!d.ok) throw new Error(d.error || 'unknown');
+  abUrl = d.url || AB_DEFAULT_URL;
+  if (d.listening) return d;
+  // 需要在配置里打开面板并重启大脑：最多等 90 秒，期间每 3 秒问一次端口
+  toast('正在开启 AstrBot 面板，约 30 秒…');
+  for (let i = 0; i < 30; i++){
+    await sleep(3000);
+    const st = parseJson(await call(HELPER + ' astrbot-dash-status')) || {};
+    if (st.listening) return st;
+  }
+  throw new Error('dashboard_not_listening');
+}
+$('rowAbDash').addEventListener('click', async () => {
+  toast('正在准备 AstrBot 面板…');
+  try { await prepareAbDash(); openAbDash(); }
+  catch (e){ toast('打开失败：' + errText(e)); }
+});
+$('abClose').addEventListener('click', () => closeAbDash(false));
+$('abReload').addEventListener('click', () => { abLoad(); toast('正在重连'); });
+$('abBrowser').addEventListener('click', async () => {
+  try {
+    const d = parseJson(await call(HELPER + ' astrbot-dashboard-browser')) || {};
+    if (!d.ok) throw new Error(d.error || 'unknown');
+    toast('已在浏览器打开');
+  } catch (e){ toast('打开失败：' + errText(e)); }
+});
+
+const ENV_ICONS = { root:'shield', manager:'shield', arch:'model', space:'disk', rootfs:'disk',
+  tools:'hash', qq:'qq', astrbot:'astrbot', openqq:'openqq', conf:'hash', dashboard:'browser' };
+let envState = null, envTimer = null;
+const envBadge = (st) => (st === 'ok')
+  ? '<span class="dot ok"></span>就绪'
+  : (st === 'warn' ? '<span class="dot warn"></span>可优化' : '<span class="dot danger"></span>缺失');
+
+function renderEnv(env){
+  envState = env || null;
+  const checks = (env && env.checks) || [];
+  const fails = (env && env.fails) || 0;
+  $('envDesc').textContent = !env ? '读不到' : (env.ready ? '就绪' : '缺 ' + fails + ' 项');
+  $('envSub').textContent = (env && env.rootfs) ? env.rootfs : '—';
+  $('envRows').innerHTML = checks.length ? checks.map((c) =>
+    '<div class="row"><div class="ic">' + (ICONS[ENV_ICONS[c.key] || 'disk'] || ICONS.disk) + '</div>' +
+    '<div class="tx"><div class="t">' + esc(c.label) + '</div><div class="d">' + esc(c.detail || '') + '</div></div>' +
+    '<div class="trail">' + envBadge(c.state) + '</div></div>').join('')
+    : '<div class="empty">没有检查结果</div>';
+  $('envInstall').disabled = !!(env && env.installing);
+  $('envInstall').textContent = (env && env.installing) ? '正在安装…' : '一键准备';
+  if (stack) renderStack(stack, openqq);
+}
+
+function openEnv(){
+  $('envWrap').classList.add('on');
+  pushOverlay('env');
+  loadEnv();
+}
+function closeEnv(silent){
+  const w = $('envWrap');
+  if (!w.classList.contains('on')) return;
+  w.classList.remove('on');
+  if (!silent){
+    const i = overlayStack.lastIndexOf('env');
+    if (i >= 0){ overlayStack.splice(i, 1); try { history.back(); } catch (e) {} }
+  }
+}
+$('rowEnv').addEventListener('click', openEnv);
+$('envDim').addEventListener('click', () => closeEnv(false));
+
+async function loadEnv(){
+  try {
+    const d = parseJson(await call(HELPER + ' env-check')) || null;
+    renderEnv(d);
+    if (d && d.installing) startEnvPoll();
+  } catch (e){
+    window.__lastErr = (e && e.message) || String(e);
+    renderEnv(null);
+  }
+}
+
+async function pollSetup(){
+  let st = null;
+  try { st = parseJson(await call(HELPER + ' setup-status')) || null; } catch (e){ st = null; }
+  const busy = !!(st && st.installing);
+  $('envInstall').disabled = busy;
+  $('envInstall').textContent = busy ? '正在安装…' : '一键准备';
+  try {
+    const log = await call(HELPER + ' setup-log');
+    $('envLog').style.display = 'block';
+    $('envLog').textContent = String(log || '（还没有日志）').slice(-4000);
+    $('envLog').scrollTop = $('envLog').scrollHeight;
+  } catch (e){ /* 还没有日志文件 */ }
+  if (!busy){ stopEnvPoll(); await loadEnv(); }
+}
+function startEnvPoll(){
+  if (envTimer) return;
+  $('envLog').style.display = 'block';
+  pollSetup();
+  envTimer = setInterval(pollSetup, 3000);
+}
+function stopEnvPoll(){ if (envTimer){ clearInterval(envTimer); envTimer = null; } }
+
+async function runInstall(){
+  try {
+    const d = parseJson(await call(HELPER + ' setup-run all')) || {};
+    if (!d.ok) throw new Error(d.error || 'unknown');
+    toast('已开始安装，日志会显示在下面');
+    startEnvPoll();
+  } catch (e){ toast('启动安装失败：' + errText(e)); }
+}
+$('envRefresh').addEventListener('click', loadEnv);
+$('envInstall').addEventListener('click', runInstall);
+
+async function loadModuleInfo(){
+  try {
+    const d = parseJson(await call(HELPER + ' module-info')) || {};
+    if (d.version) MODULE_VERSION = 'v' + d.version + (d.version_code ? ' (' + d.version_code + ')' : '');
+    $('setVersion').textContent = MODULE_VERSION;
+  } catch (e){ /* 老版本模块没有这个命令 */ }
+}
+
+$('icModel').innerHTML = ICONS.model;
+$('icVer').innerHTML = ICONS.hash;
+$('icLogSwitch').innerHTML = ICONS.hash;
+$('icClean').innerHTML = ICONS.disk;
+$('icRaw').innerHTML = ICONS.disk;
+$('pfEye').innerHTML = ICONS.eye;
+
+$('icRestart').innerHTML = ICONS.astrbot;
+$('icDesktop').innerHTML = ICONS.xvfb;
+$('icAbDash').innerHTML = ICONS.astrbot;
+$('icEnv').innerHTML = ICONS.shield;
+
+(async () => {
+  try {
+    await waitForBridge(8000);
+  } catch (e) {
+    window.__lastErr = 'no_bridge';
+    // 桥还没来：先把状态画成失败态，之后再重试两次
+    await loadStack();
+    setTimeout(loadStack, 1200);
+    setTimeout(loadStack, 3000);
+    return;
+  }
+  loadStack();
+  loadProviders();
+  loadPersonas();
+  loadAbPersona();
+  loadVnc();
+  loadModuleInfo();
+  loadEnv();
+})();
+setInterval(() => { if ($('v-overview').classList.contains('on')) loadStack(); }, 20000);
+</script>
+</body>
+</html>

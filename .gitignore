@@ -1,0 +1,8 @@
+# 不把任何安装包提交进仓库
+*.deb
+*.rpm
+*.AppImage
+payload/linuxqq*
+# 本地状态
+state/
+*.log
